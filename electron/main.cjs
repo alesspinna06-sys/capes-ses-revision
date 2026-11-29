@@ -330,11 +330,11 @@ ipcMain.handle('podcast:delete', (_e, id) => { try { fs.unlinkSync(podcastFile(i
 // Accès depuis le téléphone (cours + podcasts) : le serveur demande les données au logiciel
 const libPending = new Map();
 let libSeq = 0;
-function askRenderer(type, payload) {
+function askRenderer(type, payload, timeoutMs = 20000) {
   return new Promise((resolve, reject) => {
     if (!win || win.isDestroyed()) return reject(new Error("Le logiciel n'est pas ouvert sur l'ordinateur."));
     const id = ++libSeq;
-    const timer = setTimeout(() => { libPending.delete(id); reject(new Error('Le logiciel met trop de temps à répondre. Réessaie.')); }, 20000);
+    const timer = setTimeout(() => { libPending.delete(id); reject(new Error('Le logiciel met trop de temps à répondre. Réessaie.')); }, timeoutMs);
     libPending.set(id, { resolve, reject, timer });
     win.webContents.send('library:req', { id, type, payload });
   });

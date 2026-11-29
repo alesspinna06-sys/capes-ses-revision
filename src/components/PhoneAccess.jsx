@@ -76,6 +76,7 @@ export default function PhoneAccess() {
             {st.tailscale
               ? <LinkCard toast={toast} url={st.tailscale} title="Partout avec Tailscale" help="Marche depuis n'importe où (4G, autre Wi-Fi) si Tailscale est allumé sur le téléphone et sur cet ordinateur, avec le même compte." />
               : <div className="small muted" style={{ marginTop: 12 }}>Pour y accéder hors de chez toi : installe <b>Tailscale</b> sur cet ordinateur et sur le téléphone (même compte), puis reviens ici : un second lien apparaîtra.</div>}
+            <AndroidPairing st={st} />
             <div className="row" style={{ marginTop: 14, gap: 8 }}>
               <button className="btn sm ghost" onClick={() => api.library.status().then(setSt)}><Icon name="refresh" size={14} /> Actualiser les adresses</button>
               <button className="btn sm ghost" onClick={reset} disabled={busy} title="Le lien actuel cesse de marcher (utile si tu l'as partagé par erreur)"><Icon name="key" size={14} /> Nouveau lien secret</button>
@@ -85,5 +86,25 @@ export default function PhoneAccess() {
         )}
       </div>
     </>
+  );
+}
+
+const APK_PAGE = 'https://github.com/alesspinna06-sys/capes-ses-revision/releases/latest';
+
+/** Application Android : un seul QR code à scanner depuis l'app (adresse Wi-Fi + adresse Tailscale + clé). */
+function AndroidPairing({ st }) {
+  const link = `capesses://pair?u=${encodeURIComponent(st.lan || '')}&ts=${encodeURIComponent(st.tailscale || '')}`;
+  return (
+    <div className="phone-link phone-android">
+      <Qr url={link} label="Associer l'application Android" />
+      <div className="grow" style={{ minWidth: 0 }}>
+        <b>Application Android</b>
+        <div className="small muted" style={{ margin: '4px 0 8px' }}>
+          Tes cours sont copiés sur le téléphone (lisibles sans internet) et tout se synchronise dans les deux sens : révisions, QCM, nouveaux cours ajoutés depuis le téléphone.
+          Dans l'app : <b>Plus › Associer au PC › Scanner</b>, puis vise ce QR code.
+        </div>
+        <button className="btn sm" onClick={() => (api.openExternal ? api.openExternal(APK_PAGE) : window.open(APK_PAGE))}><Icon name="download" size={14} /> Télécharger l'app (.apk)</button>
+      </div>
+    </div>
   );
 }

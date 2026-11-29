@@ -211,3 +211,11 @@ Mini-jeu de rôle médiéval-fantasy qui n'avance qu'en révisant. Crée ton hé
 - 23 novembre 2026 (version 1.5.0) : **tâches en arrière-plan** avec barre d'avancement en bas de l'écran (génération des cours, podcasts, définitions) ; podcast créé en arrière-plan (fenêtre fermable, bouton Arrêter), **Régénérer** un podcast (fenêtre du podcast et menu Podcasts) ; Gemini ne fait plus attendre sans fin (4 min par réponse, 8 min en tout, messages en direct en cas de surcharge).
 - 23 novembre 2026 (version 1.6.0) : **podcast écrit par Claude** (« Écrire avec Claude » dans la fenêtre Podcast, ou case « Dialogue du podcast » de « Générer avec Claude ») ; **palette personnalisée** (Réglages › Apparence : fond, cartes, texte, deux couleurs d'accent, clair ou sombre, dégradé, halos, alerte de lisibilité, « Mes palettes »).
 - 23 novembre 2026 (version 1.6.1) : correctif des mises à jour automatiques — l'application installée ne trouvait pas son dépôt GitHub (« pas encore activées ») ; une dernière installation à la main de la 1.6.1 est nécessaire.
+
+## Application Android (version 1.7.0)
+Tes cours sur ton téléphone Android, lisibles sans internet, et tout se synchronise avec le PC (révisions, QCM, cours ajoutés depuis le téléphone).
+1. Sur le téléphone, ouvre la page **Releases** du dépôt GitHub et télécharge `CAPES-SES-Mobile-….apk` (Android demande d'autoriser l'installation depuis le navigateur : accepte).
+2. Sur le PC : **Réglages › Téléphone** › active l'accès.
+3. Dans l'app : **Plus › Associer au PC › Scanner le QR code**, et vise le QR code « Application Android ». Tes cours arrivent.
+À la maison, téléphone et PC sur le même Wi-Fi ; ailleurs, installe Tailscale sur les deux. Les mises à jour : **Plus › Rechercher une mise à jour**.
+

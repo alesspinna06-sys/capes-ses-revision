@@ -1,7 +1,7 @@
 {
   "name": "capes-ses-revision",
   "productName": "CAPES SES Revision",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "description": "Logiciel de préparation au CAPES de Sciences économiques et sociales : cours, fiches, flashcards, QCM, dissertations et oraux corrigés par l'IA Gemini.",
   "author": "Candidat CAPES SES",
   "license": "MIT",
@@ -14,7 +14,8 @@
     "start": "vite build && electron .",
     "dist:mac": "vite build && electron-builder --mac",
     "dist:win": "vite build && electron-builder --win",
-    "dist": "vite build && electron-builder --win"
+    "dist": "vite build && electron-builder --win",
+    "build:mobile": "vite build --config vite.mobile.config.mjs"
   },
   "dependencies": {
     "@fontsource/atkinson-hyperlegible": "^5.0.0",
@@ -40,7 +41,13 @@
     "electron-builder": "^25.1.8",
     "vite": "^5.4.11",
     "wait-on": "^8.0.1",
-    "rcedit": "^4.0.1"
+    "rcedit": "^4.0.1",
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/app": "^6.0.1",
+    "@capacitor/cli": "^6.2.0",
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/status-bar": "^6.0.1",
+    "jsqr": "^1.4.0"
   },
   "build": {
     "appId": "fr.capes.ses.revision",

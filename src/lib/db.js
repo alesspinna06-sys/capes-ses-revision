@@ -3,7 +3,7 @@ import { openDB } from './idb-lite.js';
 import { useEffect, useState } from 'react';
 import { emitStudy } from './studyEvents.js';
 
-const dbp = openDB('capes-ses', 4, {
+const dbp = openDB('capes-ses', 5, {
   upgrade(db, oldVersion) {
     if (oldVersion < 1) {
       db.createObjectStore('courses', { keyPath: 'id' });
@@ -25,6 +25,9 @@ const dbp = openDB('capes-ses', 4, {
     if (oldVersion < 4) {
       db.createObjectStore('quest', { keyPath: 'id' }); // ancien jeu « La Quête » (retiré le 1er novembre 2026) ; store gardé car la base ne peut pas redescendre de version
     }
+    if (oldVersion < 5) {
+      db.createObjectStore('tombstones', { keyPath: 'id' }); // suppressions à transmettre au téléphone / au PC (synchronisation)
+    }
   },
 });
 
@@ -42,6 +45,22 @@ export const refreshViews = () => emit();
 
 export const uid = () =>
   (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+
+// --- Suppressions mémorisées (synchronisation entre le PC et le téléphone) ------------
+async function tomb(store, ids, at = Date.now()) {
+  if (!ids?.length) return;
+  const db = await dbp;
+  const tx = db.transaction('tombstones', 'readwrite');
+  ids.forEach((rid) => tx.store.put({ id: `${store}:${rid}`, store, rid, at }));
+  await tx.done;
+}
+async function untomb(store, ids) {
+  if (!ids?.length) return;
+  const db = await dbp;
+  const tx = db.transaction('tombstones', 'readwrite');
+  ids.forEach((rid) => tx.store.delete(`${store}:${rid}`));
+  await tx.done;
+}
 
 /** Hook : charge des données et se met à jour automatiquement. */
 export function useDb(loader, deps = []) {
@@ -85,8 +104,9 @@ export async function updateFolder(id, patch) {
 export async function deleteFolder(id) {
   const db = await dbp;
   const linked = (await db.getAll('courses')).filter((c) => c.folderId === id);
-  for (const c of linked) await db.put('courses', { ...c, folderId: null });
+  for (const c of linked) await db.put('courses', { ...c, folderId: null, updatedAt: Date.now() });
   await db.delete('folders', id);
+  await tomb('folders', [id]);
   emit();
 }
 
@@ -157,6 +177,7 @@ export async function mergeCourses(targetId, otherIds) {
   };
   tx.objectStore('courses').put(merged);
   await tx.done;
+  await tomb('courses', others.map((o) => o.id));
   emit();
   return merged;
 }
@@ -222,7 +243,7 @@ async function removeCourseIn(tx, id) {
   }
 }
 /** Supprime un cours : il part dans la corbeille (récupérable 30 jours), avec ses cartes, QCM et schémas. */
-export async function deleteCourse(id) {
+export async function deleteCourse(id, opts = {}) {
   const db = await dbp;
   const tx = db.transaction(['courses', 'flashcards', 'questions', 'media', 'trash'], 'readwrite');
   const bundle = await bundleOf(tx, id);
@@ -231,6 +252,7 @@ export async function deleteCourse(id) {
     await removeCourseIn(tx, id);
   }
   await tx.done;
+  if (opts.tombstone !== false) await tomb('courses', [id]);
   emit();
 }
 
@@ -247,13 +269,17 @@ export async function restoreTrash(entryId) {
   if (!entry) return;
   const tx = db.transaction(['courses', 'flashcards', 'questions', 'media', 'trash'], 'readwrite');
   if (entry.kind === 'merge' && entry.targetId) await removeCourseIn(tx, entry.targetId);
+  const back = [];
   for (const b of entry.bundles || []) {
     if (!b.course) continue;
-    tx.objectStore('courses').put(b.course);
+    back.push(b.course.id);
+    tx.objectStore('courses').put({ ...b.course, updatedAt: Date.now() }); // plus récent que la suppression : il revient aussi sur l'autre appareil
     for (const store of ['flashcards', 'questions', 'media']) (b[store] || []).forEach((it) => tx.objectStore(store).put(it));
   }
   tx.objectStore('trash').delete(entryId);
   await tx.done;
+  await untomb('courses', back);
+  if (entry.kind === 'merge' && entry.targetId) await tomb('courses', [entry.targetId]);
   emit();
 }
 export async function deleteTrash(entryId) { await (await dbp).delete('trash', entryId); emit(); }
@@ -311,7 +337,7 @@ export async function putCard(card, { silent = false } = {}) {
   await (await dbp).put('flashcards', card);
   if (!silent) emit();
 }
-export async function deleteCard(id) { await (await dbp).delete('flashcards', id); emit(); }
+export async function deleteCard(id) { await (await dbp).delete('flashcards', id); await tomb('flashcards', [id]); emit(); }
 
 // --- Questions (QCM & études de documents) ----------------------------------------------
 export async function getQuestions(courseId) {
@@ -329,7 +355,7 @@ export async function putQuestion(q, { silent = false } = {}) {
   await (await dbp).put('questions', q);
   if (!silent) emit();
 }
-export async function deleteQuestion(id) { await (await dbp).delete('questions', id); emit(); }
+export async function deleteQuestion(id) { await (await dbp).delete('questions', id); await tomb('questions', [id]); emit(); }
 
 // --- Historique ---------------------------------------------------------------------
 export async function addHistory(entry) {
@@ -416,4 +442,61 @@ export async function clearAll() {
   stores.forEach((s) => tx.objectStore(s).clear());
   await tx.done;
   emit();
+}
+
+// --- Synchronisation PC ↔ téléphone ------------------------------------------------------
+// Chaque élément porte sa date de dernière modification (updatedAt, ou la dernière révision d'une carte / question) ;
+// à la fusion, le plus récent gagne. Les suppressions voyagent sous forme de « tombstones ».
+export const SYNC_STORES = ['folders', 'courses', 'flashcards', 'questions'];
+export const modTime = (r) => Math.max(r?.updatedAt || 0, r?.createdAt || 0, r?.srs?.last || 0, r?.stats?.last || 0);
+
+/** Tout ce qui a changé depuis `since` (horloge de cet appareil), prêt à être envoyé. */
+export async function syncSnapshot(since = 0) {
+  const db = await dbp;
+  const out = {};
+  for (const s of SYNC_STORES) out[s] = (await db.getAll(s)).filter((r) => modTime(r) > since);
+  // Images des cours pas encore rédigés (photos prises sur le téléphone : l'IA du PC en a besoin)
+  const pending = new Set(out.courses.filter((c) => !c.summary).map((c) => c.id));
+  out.media = pending.size ? (await db.getAll('media')).filter((m) => pending.has(m.courseId)) : [];
+  out.tombstones = (await db.getAll('tombstones')).filter((t) => t.at > since);
+  return out;
+}
+
+/** Applique les changements reçus de l'autre appareil. Renvoie le nombre d'éléments ajoutés, mis à jour et supprimés. */
+export async function syncApply(data = {}) {
+  const db = await dbp;
+  const n = { added: 0, updated: 0, deleted: 0, newCourses: [] };
+  const tombs = new Map((await db.getAll('tombstones')).map((t) => [t.id, t]));
+  for (const s of SYNC_STORES) {
+    const list = data[s] || [];
+    if (!list.length) continue;
+    const tx = db.transaction(s, 'readwrite');
+    for (const r of list) {
+      if (!r || !r.id) continue;
+      const t = tombs.get(`${s}:${r.id}`);
+      if (t && t.at >= modTime(r)) continue; // supprimé ici après sa dernière modification là-bas
+      const local = await tx.store.get(r.id);
+      if (!local) { tx.store.put(r); n.added += 1; if (s === 'courses') n.newCourses.push(r.id); }
+      else if (modTime(r) > modTime(local)) { tx.store.put(r); n.updated += 1; }
+    }
+    await tx.done;
+  }
+  if (data.media?.length) {
+    const tx = db.transaction('media', 'readwrite');
+    for (const m of data.media) if (m?.id && !(await tx.store.get(m.id))) tx.store.put(m);
+    await tx.done;
+  }
+  for (const t of data.tombstones || []) {
+    if (!t?.store || !SYNC_STORES.includes(t.store) || !t.rid) continue;
+    const local = await db.get(t.store, t.rid);
+    if (local && modTime(local) <= t.at) {
+      if (t.store === 'courses') await deleteCourse(t.rid, { tombstone: false }); // part dans la corbeille : récupérable 30 jours
+      else await db.delete(t.store, t.rid);
+      n.deleted += 1;
+    }
+    const known = tombs.get(t.id);
+    if (!known || known.at < t.at) await db.put('tombstones', { id: `${t.store}:${t.rid}`, store: t.store, rid: t.rid, at: t.at });
+  }
+  emit();
+  return n;
 }

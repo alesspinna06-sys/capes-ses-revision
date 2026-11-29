@@ -20,3 +20,42 @@ jobs:
       - run: npx electron-builder --win --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Application Android : fabriquée après l'installateur Windows, puis ajoutée à la même version (fichier .apk).
+  # La signature (toujours la même clé, pour que les mises à jour s'installent par-dessus) vient du secret ANDROID_KEYSTORE.
+  android:
+    needs: windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm install --no-audit --no-fund
+      - run: npm run build:mobile
+      - run: npx cap add android
+      - run: node scripts/android-patch.cjs
+      - run: npx cap sync android
+      - run: ./gradlew assembleRelease --no-daemon --stacktrace
+        working-directory: android
+      - name: Signer et publier le .apk
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          if [ -z "$KS" ]; then
+            echo "::warning::Secret ANDROID_KEYSTORE absent : l'application Android a été fabriquée mais pas signée ni publiée."
+            exit 0
+          fi
+          echo "$KS" | base64 -d > ks.p12
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/zipalign" -p -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          "$BT/apksigner" sign --ks ks.p12 --ks-pass pass:capes-ses-mobile --ks-key-alias capes --out "CAPES-SES-Mobile-$V.apk" aligned.apk
+          "$BT/apksigner" verify "CAPES-SES-Mobile-$V.apk"
+          rm -f ks.p12
+          gh release upload "v$V" "CAPES-SES-Mobile-$V.apk" --clobber

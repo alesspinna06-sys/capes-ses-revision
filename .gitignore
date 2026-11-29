@@ -4,3 +4,5 @@ release/
 .DS_Store
 *.log
 .env
+dist-mobile/
+android/

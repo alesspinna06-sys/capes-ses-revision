@@ -68,15 +68,38 @@ function sendAudio(req, res, file, downloadName) {
   fs.createReadStream(file).pipe(res);
 }
 
+/** Lit un corps JSON (synchronisation de l'app Android), 120 Mo au plus. */
+function readJson(req, limit = 120 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => { size += c.length; if (size > limit) { reject(new Error('Envoi trop volumineux.')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); } catch { reject(new Error('Données illisibles.')); } });
+    req.on('error', reject);
+  });
+}
+
 function handler(req, res) {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/favicon.ico') { res.writeHead(204); return res.end(); }
+  // App Android : appels depuis la WebView (CORS pour les essais dans un navigateur)
+  if (url.pathname.startsWith('/api/')) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+  }
   if (!sameToken(url.searchParams.get('t'))) {
     res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
     return res.end("Accès refusé : ouvre le lien affiché dans Réglages › Téléphone (il a peut-être été changé).");
   }
+  if (url.pathname === '/api/sync' && req.method === 'POST') {
+    return readJson(req).then((body) => cfg.ask('sync', body, 180000))
+      .then((data) => json(res, 200, data), (e) => json(res, 503, { error: e.message }));
+  }
   if (req.method !== 'GET') { res.writeHead(405); return res.end(); }
   const t = encodeURIComponent(cfg.token);
+  if (url.pathname === '/api/ping') return json(res, 200, { app: 'capes-ses', name: cfg.appName, host: os.hostname(), at: Date.now() });
   if (url.pathname === '/') {
     const nonce = crypto.randomBytes(12).toString('base64');
     res.writeHead(200, {

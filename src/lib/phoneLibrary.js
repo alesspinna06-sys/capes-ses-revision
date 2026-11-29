@@ -1,7 +1,9 @@
 // Réponses aux demandes du téléphone (Réglages › Téléphone) : liste des cours et contenu d'un cours.
 // Le HTML vient de renderMarkdown (texte échappé) ; les schémas sont des images (SVG nettoyé ou photo).
 import { api } from './bridge.js';
-import { getCourses, getCourse, getFolders } from './db.js';
+import { getCourses, getCourse, getFolders, getMedia, updateCourse, syncApply, syncSnapshot } from './db.js';
+import { ocrImages, ocrPdf } from './ai.js';
+import { enqueue } from './jobs.js';
 import { renderMarkdown } from './markdown.js';
 import { svgSrc } from '../components/Markdown.jsx';
 
@@ -56,7 +58,46 @@ async function answer(type, payload) {
       podcast: podcastInfo(c),
     };
   }
+  if (type === 'sync') {
+    // App Android : on applique ses changements, puis on renvoie ceux du PC depuis sa dernière synchronisation
+    const p = payload || {};
+    const now = Date.now();
+    const applied = await syncApply(p.changes || {});
+    // Cours ajoutés sur le téléphone sans être rédigés : le PC s'en charge (Gemini du PC), sans faire attendre le téléphone
+    const asked = (p.changes?.courses || []).map((c) => c && c.id).filter(Boolean);
+    writeForPhone(asked).catch((e) => console.warn('Cours du téléphone :', e));
+    const changes = await syncSnapshot(Math.max(0, Number(p.since) || 0));
+    return { now, applied, changes };
+  }
   throw new Error('Demande inconnue.');
+}
+
+/** Photos prises sur le téléphone : le PC lit le texte (OCR), puis rédige le cours. */
+async function writeForPhone(ids) {
+  for (const id of ids) {
+    const c = await getCourse(id);
+    if (!c || c.summary || !c.genOnPc || c.status === 'generating') continue;
+    if (!c.text && c.mediaCount) {
+      try {
+        await updateCourse(id, { status: 'generating', error: '' });
+        const media = await getMedia(id);
+        const toBlob = async (m) => (await fetch(`data:${m.mimeType};base64,${m.data}`)).blob();
+        const imgs = []; const parts = [];
+        for (const m of media) {
+          if (m.mimeType === 'application/pdf') parts.push(await ocrPdf(await toBlob(m)));
+          else if (/^image\//.test(m.mimeType || '')) imgs.push(await toBlob(m));
+        }
+        if (imgs.length) parts.unshift(await ocrImages(imgs));
+        const text = parts.join('\n\n').trim();
+        if (!text) throw new Error("Aucun texte n'a été reconnu sur les photos.");
+        await updateCourse(id, { text, status: 'idle' });
+      } catch (e) {
+        await updateCourse(id, { status: 'error', error: e.message || String(e) });
+        continue;
+      }
+    }
+    enqueue(id);
+  }
 }
 
 let started = false;
