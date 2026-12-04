@@ -88,7 +88,7 @@ export default function Add() {
   };
 
   return (
-    <Page title="Ajouter un cours">
+    <Page title="Ajouter un cours" noTabs>
       <Seg value={kind} onChange={setKind} options={[{ value: 'photo', label: 'Photos' }, { value: 'file', label: 'Fichier' }, { value: 'text', label: 'Texte' }]} />
 
       {kind === 'photo' && (

@@ -34,7 +34,7 @@ export default function Home({ goTab }) {
 
   return (
     <Page title={hello()} sub={date.charAt(0).toUpperCase() + date.slice(1)} onRefresh={sync.pair ? doSync : undefined}
-      right={<button className="nav-btn" onClick={() => goTab('add')} aria-label="Ajouter un cours"><Icon name="plus" size={24} /></button>}>
+      right={<button className="nav-btn" onClick={() => nav.push('add', { title: 'Ajouter un cours' })} aria-label="Ajouter un cours"><Icon name="plus" size={24} /></button>}>
       <div className="rise">
         <div className="hero">
           <div className="big">{due.length}</div>
@@ -44,7 +44,7 @@ export default function Home({ goTab }) {
           </button>
         </div>
 
-        <div className="stats">
+        <div className="stats" role="button" onClick={() => nav.push('stats', { title: 'Statistiques' })}>
           <div className="stat"><b>{s}🔥</b><span>{s > 1 ? 'jours de suite' : 'jour de suite'}</span></div>
           <div className="stat"><b>{courses.filter((c) => c.summary).length}</b><span>cours</span></div>
           <div className="stat"><b>{acquired}</b><span>{acquired > 1 ? 'acquis' : 'acquis'}</span></div>

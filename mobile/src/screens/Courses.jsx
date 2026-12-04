@@ -39,7 +39,7 @@ export default function Courses({ goTab }) {
 
   return (
     <Page title="Cours" onRefresh={refresh}
-      right={<button className="nav-btn" onClick={() => goTab('add')} aria-label="Ajouter un cours"><Icon name="plus" size={24} /></button>}>
+      right={<button className="nav-btn" onClick={() => nav.push('add', { title: 'Ajouter un cours' })} aria-label="Ajouter un cours"><Icon name="plus" size={24} /></button>}>
       <label className="m-search"><Icon name="search" size={17} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Rechercher un cours" type="search" /></label>
       <div className="chips">
         {[['all', 'Tous'], ['todo', 'À réviser'], ['done', 'Acquis']].map(([v, l]) => (

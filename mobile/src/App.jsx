@@ -19,15 +19,17 @@ import Add from './screens/Add.jsx';
 import More, { Settings } from './screens/More.jsx';
 import Pair from './screens/Pair.jsx';
 import Podcasts from './screens/Podcasts.jsx';
+import Syntheses from './screens/Syntheses.jsx';
+import Stats from './screens/Stats.jsx';
 
 const TABS = [
   { id: 'home', label: 'Accueil', icon: 'home' },
   { id: 'courses', label: 'Cours', icon: 'book' },
+  { id: 'syntheses', label: 'Synthèses', icon: 'file' },
   { id: 'review', label: 'Réviser', icon: 'layers' },
-  { id: 'add', label: 'Ajouter', icon: 'plus' },
   { id: 'more', label: 'Plus', icon: 'settings' },
 ];
-const SCREENS_WITHOUT_TABS = new Set(['course', 'flash', 'quiz', 'pair', 'podcasts', 'settings']);
+const SCREENS_WITHOUT_TABS = new Set(['course', 'flash', 'quiz', 'pair', 'podcasts', 'settings', 'stats', 'add']);
 
 export default function App() {
   const toast = useToast();
@@ -102,8 +104,10 @@ export default function App() {
       case 'courses': return <Courses goTab={goTab} />;
       case 'review': return <Review />;
       case 'add': return <Add />;
+      case 'syntheses': return <Syntheses />;
+      case 'stats': return <Stats />;
       case 'more': return <More />;
-      case 'course': return <Course id={p.id} />;
+      case 'course': return <Course id={p.id} tab={p.tab} />;
       case 'flash': return <Flash cardIds={p.cardIds} />;
       case 'quiz': return <Quiz courseId={p.courseId} n={p.n} mode={p.mode} title={p.title} />;
       case 'pair': return <Pair link={p.link} />;

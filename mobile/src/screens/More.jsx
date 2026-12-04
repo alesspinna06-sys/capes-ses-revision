@@ -52,6 +52,8 @@ export default function More() {
       <Group>
         <Row icon="phone" color={sync.pair ? '#22c55e' : '#0ea5e9'} title={sync.pair ? `Associé à ${sync.pair.host || 'ton PC'}` : 'Associer au PC'}
           sub={sync.pair ? `Synchronisé ${ago(sync.pair.lastAt)}` : 'Récupérer et partager tes cours'} onClick={() => nav.push('pair', { title: 'Associer au PC' })} />
+        <Row icon="plus" color="#8b5cf6" title="Ajouter un cours" sub="Photos, fichier ou texte" onClick={() => nav.push('add', { title: 'Ajouter un cours' })} />
+        <Row icon="chart" color="#f59e0b" title="Statistiques" sub="Série, cartes maîtrisées, QCM" onClick={() => nav.push('stats', { title: 'Statistiques' })} />
         <Row icon="mic" color="#ec4899" title="Podcasts" sub={podcasts ? `${podcasts} épisode${podcasts > 1 ? 's' : ''}` : 'Écouter les podcasts du PC'} onClick={() => nav.push('podcasts', { title: 'Podcasts' })} />
         <Row icon="settings" color="#64748b" title="Réglages" sub="Clé Gemini, apparence" onClick={() => nav.push('settings', { title: 'Réglages' })} />
       </Group>
