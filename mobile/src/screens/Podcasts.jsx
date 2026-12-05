@@ -55,7 +55,8 @@ export default function Podcasts({ play: autoplay }) {
   const local = Object.entries(mine).map(([id, e]) => ({ id, e, c: byId.get(e.courseId || id) })).sort((a, b) => b.e.at - a.e.at);
   const pc = courses.filter((c) => c.podcast).sort((a, b) => (b.podcast.at || 0) - (a.podcast.at || 0));
 
-  const playLocal = (id, e) => p.play(`phone:${id}`, e.title, fileSrc(e));
+  const artistOf = (cid) => { const c = byId.get(cid); return c ? c.title : undefined; };
+  const playLocal = (id, e) => p.play(`phone:${id}`, e.title, fileSrc(e), { path: e.path, artist: artistOf(e.courseId || id) });
   useEffect(() => {
     if (!autoplay || p.cur) return;
     if (mine[autoplay]) playLocal(autoplay, mine[autoplay]);
@@ -136,7 +137,7 @@ export default function Podcasts({ play: autoplay }) {
             return (
               <PodRow key={c.id} icon={on && p.playing ? 'pause' : 'play'} color={on ? 'var(--accent)' : '#ec4899'} title={c.podcast.title || c.title}
                 sub={have ? 'téléchargé sur ce téléphone ✓' : `${mins(c.podcast.seconds) ? `${mins(c.podcast.seconds)} · ` : ''}lecture depuis le PC`}
-                onPlay={() => (have ? playLocal(`pc:${c.id}`, dl) : p.play(c.id, c.podcast.title || c.title))}
+                onPlay={() => (have ? playLocal(`pc:${c.id}`, dl) : p.play(c.id, c.podcast.title || c.title, '', { artist: c.title }))}
                 action={canMake() && !have && !running.size ? (
                   <button className="nav-btn" aria-label="Télécharger sur le téléphone" onClick={() => downloadPcPodcast(c).catch(() => {})}><Icon name="download" size={18} /></button>
                 ) : null} />

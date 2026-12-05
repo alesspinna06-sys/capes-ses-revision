@@ -28,6 +28,13 @@ edit(path.join(app, 'src', 'main', 'AndroidManifest.xml'), (s) => {
     s = s.replace('<uses-permission android:name="android.permission.INTERNET" />',
       '<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />');
   }
+  if (!s.includes('FOREGROUND_SERVICE_MEDIA_PLAYBACK')) {
+    s = s.replace('<uses-permission android:name="android.permission.INTERNET" />',
+      '<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />');
+  }
+  if (!s.includes('PodcastPlayerService')) {
+    s = s.replace('</application>', '    <service android:name=".PodcastPlayerService" android:exported="false" android:foregroundServiceType="mediaPlayback" />\n    </application>');
+  }
   if (!s.includes('usesCleartextTraffic')) s = s.replace('<application', '<application\n        android:usesCleartextTraffic="true"');
   if (!s.includes('android:scheme="capesses"')) {
     s = s.replace(/(<activity[\s\S]*?android:name="\.MainActivity"[\s\S]*?<\/intent-filter>)/, `$1
@@ -60,7 +67,7 @@ for (const f of fs.readdirSync(srcJava)) fs.copyFileSync(path.join(srcJava, f), 
 
 // Vérification : tout est en place
 const man = fs.readFileSync(path.join(app, 'src', 'main', 'AndroidManifest.xml'), 'utf8');
-for (const k of ['android.permission.CAMERA', 'usesCleartextTraffic', 'android:scheme="capesses"']) {
+for (const k of ['android.permission.CAMERA', 'usesCleartextTraffic', 'android:scheme="capesses"', 'PodcastPlayerService', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK']) {
   if (!man.includes(k)) throw new Error(`Manifeste Android : ${k} manquant`);
 }
 

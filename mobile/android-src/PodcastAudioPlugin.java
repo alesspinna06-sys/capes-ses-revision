@@ -359,6 +359,67 @@ public class PodcastAudioPlugin extends Plugin {
         call.resolve();
     }
 
+    // ---------- Lecteur natif (Now Bar, écran verrouillé, écran éteint) ----------
+
+    @Override
+    public void load() {
+        PodcastPlayerService.listener = (playing, pos, dur, ended, error) -> {
+            JSObject o = new JSObject();
+            o.put("playing", playing);
+            o.put("position", pos / 1000.0);
+            o.put("duration", dur / 1000.0);
+            o.put("ended", ended);
+            if (error != null) o.put("error", error);
+            notifyListeners("player", o);
+        };
+    }
+
+    @PluginMethod
+    public void play(PluginCall call) {
+        String url = call.getString("url", "");
+        if (url == null || url.isEmpty()) { call.reject("Rien à lire."); return; }
+        if (url.startsWith("file://")) url = Uri.parse(url).getPath();
+        PodcastPlayerService.pendingUrl = url;
+        PodcastPlayerService.pendingTitle = call.getString("title", "Podcast");
+        PodcastPlayerService.pendingArtist = call.getString("artist", "CAPES SES Révision");
+        PodcastPlayerService.pendingStartMs = (long) (call.getDouble("start", 0.0) * 1000);
+        PodcastPlayerService.pendingRate = call.getFloat("rate", 1.0f);
+        PodcastPlayerService.pendingArt = null;
+        String art = call.getString("art", "");
+        if (art != null && art.contains(",")) {
+            try {
+                byte[] b = android.util.Base64.decode(art.substring(art.indexOf(',') + 1), android.util.Base64.DEFAULT);
+                PodcastPlayerService.pendingArt = android.graphics.BitmapFactory.decodeByteArray(b, 0, b.length);
+            } catch (Exception ignored) { }
+        }
+        try { PodcastPlayerService.pendingColor = android.graphics.Color.parseColor(call.getString("color", "#4F46E5")); } catch (Exception ignored) { }
+        Intent i = new Intent(getContext(), PodcastPlayerService.class);
+        if (Build.VERSION.SDK_INT >= 26) getContext().startForegroundService(i); else getContext().startService(i);
+        call.resolve();
+    }
+
+    private PodcastPlayerService svc(PluginCall call) {
+        PodcastPlayerService s = PodcastPlayerService.instance;
+        if (s == null) call.resolve();
+        return s;
+    }
+
+    @PluginMethod public void toggle(PluginCall call) { PodcastPlayerService s = svc(call); if (s == null) return; if (s.isPlaying()) s.pause(); else s.resume(); call.resolve(); }
+    @PluginMethod public void pause(PluginCall call) { PodcastPlayerService s = svc(call); if (s == null) return; s.pause(); call.resolve(); }
+    @PluginMethod public void resume(PluginCall call) { PodcastPlayerService s = svc(call); if (s == null) return; s.resume(); call.resolve(); }
+    @PluginMethod public void seek(PluginCall call) { PodcastPlayerService s = svc(call); if (s == null) return; s.seek((long) (call.getDouble("seconds", 0.0) * 1000)); call.resolve(); }
+    @PluginMethod public void setRate(PluginCall call) { PodcastPlayerService s = svc(call); if (s == null) return; s.setRate(call.getFloat("rate", 1.0f)); call.resolve(); }
+    @PluginMethod public void close(PluginCall call) { PodcastPlayerService s = svc(call); if (s == null) return; s.stopAll(); call.resolve(); }
+    @PluginMethod public void state(PluginCall call) {
+        PodcastPlayerService s = PodcastPlayerService.instance;
+        JSObject o = new JSObject();
+        o.put("active", s != null);
+        o.put("playing", s != null && s.isPlaying());
+        o.put("position", s == null ? 0 : s.position() / 1000.0);
+        o.put("duration", s == null ? 0 : s.duration() / 1000.0);
+        call.resolve(o);
+    }
+
     @Override
     protected void handleOnDestroy() {
         if (tts != null) tts.shutdown();
