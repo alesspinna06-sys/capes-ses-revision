@@ -52,6 +52,12 @@ for (const d of fs.readdirSync(mine)) {
   fs.mkdirSync(path.join(res, d), { recursive: true });
   for (const f of fs.readdirSync(path.join(mine, d))) fs.copyFileSync(path.join(mine, d, f), path.join(res, d, f));
 }
+// 4. Code Android propre à l'app (podcasts avec la voix du téléphone, rangés dans Musique) : remplace MainActivity
+const javaDir = path.join(app, 'src', 'main', 'java', 'fr', 'capes', 'ses', 'mobile');
+fs.mkdirSync(javaDir, { recursive: true });
+const srcJava = path.join(root, 'mobile', 'android-src');
+for (const f of fs.readdirSync(srcJava)) fs.copyFileSync(path.join(srcJava, f), path.join(javaDir, f));
+
 // Vérification : tout est en place
 const man = fs.readFileSync(path.join(app, 'src', 'main', 'AndroidManifest.xml'), 'utf8');
 for (const k of ['android.permission.CAMERA', 'usesCleartextTraffic', 'android:scheme="capesses"']) {

@@ -416,3 +416,8 @@ textarea.field { min-height: 180px; resize: vertical; line-height: 1.45; }
 .days span { aspect-ratio: 1; border-radius: 8px; display: grid; place-items: center; font-size: 11px; color: var(--text-3); background: var(--chip); }
 .days span.on { background: var(--accent-grad); color: #fff; animation: pop-in .5s var(--pop) both; }
 .days span.today { box-shadow: 0 0 0 2px var(--accent); }
+.voice-row { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.voice-row select.field { flex: 1; padding: 10px 12px; min-width: 0; }
+.pod-row { padding: 6px 8px 6px 0; }
+.pod-main { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; border: 0; background: none; color: var(--text); text-align: left; padding: 4px 0 4px 14px; border-radius: 14px; }
+.pod-main:active { background: var(--press); }

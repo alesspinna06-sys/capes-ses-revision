@@ -1,35 +1,80 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Icon from '../../../src/components/Icon.jsx';
 import { getCourses, useDb } from '../../../src/lib/db.js';
-import { Page } from '../nav.jsx';
-import { Group, Row } from '../ui.jsx';
+import { useTasks, cancelTask } from '../../../src/lib/tasks.js';
+import { PODCAST_LENGTHS } from '../../../src/lib/ai-extra.js';
+import { api } from '../../../src/lib/bridge.js';
+import { Page, useNav } from '../nav.jsx';
+import { Group, Row, Seg, Bar, useToast, Sheet } from '../ui.jsx';
 import { usePlayer, fmtTime } from '../player.jsx';
 import { useSync } from '../sync.js';
+import {
+  phonePodcasts, onPodcasts, fileSrc, canMake, SOURCES, phoneVoices, voiceLabel, makePhonePodcast,
+  downloadPcPodcast, openInPlayer, removePhonePodcast, sayTest, podcastKey,
+} from '../phonePodcast.js';
 
 const RATES = [0.9, 1, 1.25, 1.5, 1.75];
 
+/** Ligne d'épisode : toucher = lire ; bouton à droite séparé (pas de bouton dans un bouton). */
+function PodRow({ icon, color, title, sub, onPlay, action }) {
+  return (
+    <div className="row-i pod-row">
+      <button className="pod-main" onClick={onPlay}>
+        <span className="ic" style={{ background: color }}><Icon name={icon} size={18} /></span>
+        <span className="main"><span className="t">{title}</span><span className="s" style={{ display: 'block' }}>{sub}</span></span>
+      </button>
+      {action}
+    </div>
+  );
+}
+const SPEEDS = [0.85, 1, 1.15, 1.3];
+const mins = (s) => (s ? `${Math.max(1, Math.round(s / 60))} min` : '');
+
+function usePhonePodcasts() {
+  const [m, setM] = useState(phonePodcasts);
+  useEffect(() => onPodcasts(setM), []);
+  return m;
+}
+
+/** Tâches de podcast en cours (fabrication ou téléchargement), par cours. */
+function usePodTasks() {
+  const tasks = useTasks();
+  return new Map(tasks.filter((t) => t.kind === 'podcast' && t.status === 'running' && t.courseId).map((t) => [t.courseId, t]));
+}
+
 export default function Podcasts({ play: autoplay }) {
   const p = usePlayer();
+  const nav = useNav();
+  const toast = useToast();
   const sync = useSync();
   const courses = useDb(getCourses, []) || [];
-  const list = useMemo(() => courses.filter((c) => c.podcast).sort((a, b) => (b.podcast.at || 0) - (a.podcast.at || 0)), [courses]);
-  const total = list.reduce((s, c) => s + (c.podcast.seconds || 0), 0);
+  const mine = usePhonePodcasts();
+  const running = usePodTasks();
+  const [menu, setMenu] = useState(null); // podcast du téléphone dont on ouvre les actions
+  const byId = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
+  const local = Object.entries(mine).map(([id, e]) => ({ id, e, c: byId.get(e.courseId || id) })).sort((a, b) => b.e.at - a.e.at);
+  const pc = courses.filter((c) => c.podcast).sort((a, b) => (b.podcast.at || 0) - (a.podcast.at || 0));
 
+  const playLocal = (id, e) => p.play(`phone:${id}`, e.title, fileSrc(e));
   useEffect(() => {
-    if (!autoplay || !list.length || p.cur?.id === autoplay) return;
-    const c = list.find((x) => x.id === autoplay);
-    if (c) p.play(c.id, c.podcast.title || c.title);
-  }, [autoplay, list.length]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!autoplay || p.cur) return;
+    if (mine[autoplay]) playLocal(autoplay, mine[autoplay]);
+    else if (mine[`pc:${autoplay}`]) playLocal(`pc:${autoplay}`, mine[`pc:${autoplay}`]);
+    else { const c = byId.get(autoplay); if (c?.podcast) p.play(c.id, c.podcast.title || c.title); }
+  }, [autoplay, courses.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const outside = async (e) => { try { await openInPlayer(e); } catch (err) { toast({ type: 'error', text: err.message || String(err) }); } };
 
   return (
-    <Page title="Podcasts" sub={list.length ? `${list.length} épisode${list.length > 1 ? 's' : ''} · ${Math.round(total / 60)} min` : undefined} noTabs>
+    <Page title="Podcasts" noTabs
+      right={canMake() ? <button className="nav-btn" onClick={() => nav.push('podcastNew', { title: 'Nouveau podcast' })} aria-label="Créer un podcast"><Icon name="plus" size={24} /></button> : null}>
       {p.cur && (
         <div className="card glass rise">
           <div className="pod-hero">
             <div className="pod-art"><Icon name="mic" size={28} /></div>
             <div style={{ flex: 1, minWidth: 0 }}>
               <b style={{ display: 'block', lineHeight: 1.3 }}>{p.cur.title}</b>
-              <span className="hint" style={{ margin: 0 }}>{p.loading ? 'Chargement depuis le PC…' : `${fmtTime(p.time.t)} / ${fmtTime(p.time.d)}`}</span>
+              <span className="hint" style={{ margin: 0 }}>{p.loading ? 'Chargement…' : `${fmtTime(p.time.t)} / ${fmtTime(p.time.d)}`}</span>
             </div>
           </div>
           <input className="range" type="range" min="0" max={p.time.d || 1} step="1" value={p.time.t} onChange={(e) => p.seek(Number(e.target.value))} aria-label="Position" style={{ margin: '14px 0 6px' }} />
@@ -44,22 +89,170 @@ export default function Podcasts({ play: autoplay }) {
         </div>
       )}
 
-      {!sync.pair && <div className="hint">Les podcasts se lisent depuis ton PC : associe d'abord l'app (Plus › Associer au PC).</div>}
-      {!list.length ? (
-        <div className="empty"><div className="em">🎧</div>Aucun podcast pour l'instant. Crée-les sur le PC (bouton « Podcast » d'un cours) : ils apparaîtront ici.</div>
-      ) : (
-        <Group title="Épisodes">
-          {list.map((c) => {
+      {canMake() && !local.length && !running.size && (
+        <button className="big-pick" style={{ marginBottom: 6 }} onClick={() => nav.push('podcastNew', { title: 'Nouveau podcast' })}>
+          <Icon name="mic" size={32} />Créer un podcast sur le téléphone<small>Avec la voix du téléphone · à écouter partout, même sans l'app</small>
+        </button>
+      )}
+
+      {running.size > 0 && (
+        <Group title="En préparation">
+          {[...running.values()].map((t) => (
+            <div key={t.id} className="row-i plain" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span className="spin-sm" />
+                <span className="main"><span className="t">{t.title}</span><span className="s" style={{ display: 'block' }}>{t.label}</span></span>
+                <button className="nav-btn" onClick={() => cancelTask(t.id)} aria-label="Arrêter"><Icon name="x" size={18} /></button>
+              </div>
+              <Bar value={t.progress || 0} />
+            </div>
+          ))}
+        </Group>
+      )}
+
+      {local.length > 0 && (
+        <>
+          <Group title="Sur ce téléphone">
+            {local.map(({ id, e }) => {
+              const on = p.cur?.id === `phone:${id}`;
+              return (
+                <PodRow key={id} icon={on && p.playing ? 'pause' : 'play'} color={on ? 'var(--accent)' : e.kind === 'pc' ? '#0ea5e9' : '#8b5cf6'} title={e.title}
+                  sub={`${[mins(e.seconds), e.kind === 'pc' ? 'du PC' : e.source === 'dialogue' ? 'dialogue' : 'lecture'].filter(Boolean).join(' · ')} · sans internet`}
+                  onPlay={() => playLocal(id, e)}
+                  action={<button className="nav-btn" onClick={() => setMenu({ id, e })} aria-label="Plus d'actions"><Icon name="list" size={18} /></button>} />
+              );
+            })}
+          </Group>
+          <div className="hint">Ces podcasts sont aussi dans <b>Musique › CAPES SES</b> : tu peux les écouter avec ton lecteur de musique, écran éteint ou dans une autre app.</div>
+        </>
+      )}
+
+      {pc.length > 0 && (
+        <Group title="Sur le PC">
+          {pc.map((c) => {
             const on = p.cur?.id === c.id;
+            const dl = mine[`pc:${c.id}`];
+            const have = !!dl && (dl.pcAt || 0) >= (c.podcast.at || 0);
             return (
-              <Row key={c.id} icon={on && p.playing ? 'pause' : 'play'} color={on ? 'var(--accent)' : '#ec4899'} title={c.podcast.title || c.title}
-                sub={`${c.podcast.seconds ? `${Math.max(1, Math.round(c.podcast.seconds / 60))} min · ` : ''}${c.title}`} chevron={false}
-                onClick={() => p.play(c.id, c.podcast.title || c.title)} />
+              <PodRow key={c.id} icon={on && p.playing ? 'pause' : 'play'} color={on ? 'var(--accent)' : '#ec4899'} title={c.podcast.title || c.title}
+                sub={have ? 'téléchargé sur ce téléphone ✓' : `${mins(c.podcast.seconds) ? `${mins(c.podcast.seconds)} · ` : ''}lecture depuis le PC`}
+                onPlay={() => (have ? playLocal(`pc:${c.id}`, dl) : p.play(c.id, c.podcast.title || c.title))}
+                action={canMake() && !have && !running.size ? (
+                  <button className="nav-btn" aria-label="Télécharger sur le téléphone" onClick={() => downloadPcPodcast(c).catch(() => {})}><Icon name="download" size={18} /></button>
+                ) : null} />
             );
           })}
         </Group>
       )}
-      <div className="hint">Lecture en direct : le PC doit être allumé, le logiciel ouvert.</div>
+      {pc.length > 0 && !sync.pair && <div className="hint">Pour écouter ou télécharger les podcasts du PC, associe d'abord l'app (Plus › Associer au PC).</div>}
+      {!pc.length && !local.length && !canMake() && <div className="empty"><div className="em">🎧</div>Aucun podcast pour l'instant.</div>}
+
+      <Sheet open={!!menu} onClose={() => setMenu(null)} title={menu?.e.title}>
+        {menu && (
+          <div className="btn-row" style={{ flexDirection: 'column' }}>
+            <button className="mbtn" onClick={() => { outside(menu.e); setMenu(null); }}><Icon name="expand" size={17} /> Ouvrir dans mon lecteur</button>
+            {menu.e.kind === 'phone' && byId.get(menu.id) && <button className="mbtn soft" onClick={() => { nav.push('podcastNew', { title: 'Nouveau podcast', courseId: menu.id }); setMenu(null); }}><Icon name="refresh" size={17} /> Refaire ce podcast</button>}
+            <button className="mbtn danger" onClick={async () => { if (p.cur?.id === `phone:${menu.id}`) p.close(); await removePhonePodcast(menu.id); toast({ text: 'Podcast supprimé du téléphone.' }); setMenu(null); }}><Icon name="trash" size={17} /> Supprimer du téléphone</button>
+          </div>
+        )}
+      </Sheet>
+    </Page>
+  );
+}
+
+const SETTINGS_KEY = 'm-podcast-make';
+const loadOpts = () => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); } catch { return {}; } };
+
+/** Créer un podcast avec la voix du téléphone. */
+export function PodcastNew({ courseId: initial }) {
+  const nav = useNav();
+  const toast = useToast();
+  const courses = (useDb(getCourses, []) || []).filter((c) => c.summary);
+  const [opts, setOpts] = useState(() => ({ source: 'dialogue', length: 'court', rate: 1, voiceA: '', voiceB: '', ...loadOpts() }));
+  const [courseId, setCourseId] = useState(initial || null);
+  const [voices, setVoices] = useState(null);
+  const [vErr, setVErr] = useState('');
+  const [hasKey, setHasKey] = useState(false);
+  const [pick, setPick] = useState(!initial);
+  const set = (patch) => setOpts((o) => { const n = { ...o, ...patch }; try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(n)); } catch { /* */ } return n; });
+
+  useEffect(() => {
+    api.key.status().then((s) => setHasKey(!!s.hasKey)).catch(() => {});
+    phoneVoices().then(({ voices: v }) => {
+      setVoices(v);
+      if (v.length && !v.some((x) => x.name === opts.voiceA)) set({ voiceA: v[0].name, voiceB: (v[1] || v[0]).name });
+    }).catch((e) => { setVoices([]); setVErr(e.message || String(e)); });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const course = courses.find((c) => c.id === courseId);
+  const needKey = opts.source === 'dialogue' && !hasKey;
+  const noSynth = opts.source === 'synthese' && course && !course.synthesis;
+
+  const go = () => {
+    if (!course) return;
+    makePhonePodcast(course.id, course.title, opts).catch(() => {});
+    toast({ text: 'Podcast en préparation : tu peux continuer à réviser, il apparaîtra dans Podcasts.' });
+    nav.pop();
+  };
+  const vSelect = (key, label) => (
+    <div className="voice-row">
+      <span className="label" style={{ margin: 0, minWidth: 92 }}>{label}</span>
+      <select className="field" value={opts[key]} onChange={(e) => set({ [key]: e.target.value })}>
+        {(voices || []).map((v, i) => <option key={v.name} value={v.name}>{voiceLabel(v, i)}</option>)}
+      </select>
+      <button className="nav-btn" aria-label="Essayer cette voix" onClick={() => sayTest(opts[key], opts.rate).catch((e) => toast({ type: 'error', text: e.message }))}><Icon name="play" size={18} /></button>
+    </div>
+  );
+
+  return (
+    <Page title="Nouveau podcast" noTabs>
+      <div className="label" style={{ marginTop: 0 }}>Cours</div>
+      {course && !pick ? (
+        <Group><Row icon="book" title={course.title} sub="Toucher pour changer" onClick={() => setPick(true)} /></Group>
+      ) : (
+        <Group>
+          {courses.slice(0, 60).map((c) => <Row key={c.id} icon={c.id === courseId ? 'check' : 'book'} title={c.title} sub={c.synthesis ? 'cours + synthèse' : 'cours'} chevron={false} onClick={() => { setCourseId(c.id); setPick(false); }} />)}
+          {!courses.length && <Row title="Aucun cours rédigé pour l'instant" />}
+        </Group>
+      )}
+
+      <div className="label">Contenu</div>
+      <Seg value={opts.source} onChange={(v) => set({ source: v })} options={SOURCES.map((s) => ({ value: s.id, label: s.label }))} />
+      <div className="hint" style={{ marginTop: -8 }}>{SOURCES.find((s) => s.id === opts.source)?.desc}</div>
+      {needKey && <div className="hint" style={{ color: 'var(--danger)' }}>Le dialogue demande ta clé Gemini (Plus › Réglages). Sans clé, choisis « Synthèse lue » ou « Cours lu ».</div>}
+      {noSynth && <div className="hint" style={{ color: 'var(--danger)' }}>Ce cours n'a pas encore de synthèse.</div>}
+
+      {opts.source === 'dialogue' && (
+        <>
+          <div className="label">Durée</div>
+          <div className="chips" style={{ margin: 0, padding: 0 }}>
+            {PODCAST_LENGTHS.map((l) => <button key={l.id} className={`mchip ${opts.length === l.id ? 'on' : ''}`} onClick={() => set({ length: l.id })}>{l.label} · ≈ {l.minutes} min</button>)}
+          </div>
+        </>
+      )}
+
+      <div className="label">Voix du téléphone</div>
+      {voices === null ? <div className="hint"><span className="spin-sm" /> Recherche des voix…</div>
+        : vErr ? <div className="hint" style={{ color: 'var(--danger)' }}>{vErr}</div>
+          : !voices.length ? <div className="hint">Aucune voix française trouvée : installe-la dans Réglages Android › Système › Langues › Synthèse vocale (« Services vocaux de Google » › Français).</div>
+            : (
+              <div className="card" style={{ padding: 12 }}>
+                {vSelect('voiceA', opts.source === 'dialogue' ? 'Animatrice' : 'Voix')}
+                {opts.source === 'dialogue' && vSelect('voiceB', 'Experte')}
+                <div className="voice-row">
+                  <span className="label" style={{ margin: 0, minWidth: 92 }}>Vitesse</span>
+                  <div className="chips" style={{ margin: 0, padding: 0, flex: 1 }}>
+                    {SPEEDS.map((r) => <button key={r} className={`mchip ${opts.rate === r ? 'on' : ''}`} onClick={() => set({ rate: r })}>×{String(r).replace('.', ',')}</button>)}
+                  </div>
+                </div>
+                {opts.source === 'dialogue' && voices.length < 2 && <div className="hint">Une seule voix sur ce téléphone : l'experte sera plus grave pour les distinguer.</div>}
+              </div>
+            )}
+
+      <div className="sticky-foot" style={{ marginTop: 16 }}>
+        <button className="mbtn" disabled={!course || needKey || noSynth || !voices?.length} onClick={go}><Icon name="mic" size={18} /> Créer le podcast</button>
+      </div>
+      <div className="hint">Le fichier est rangé dans <b>Musique › CAPES SES</b> du téléphone : écoute-le dans l'app ou dans ton lecteur de musique.</div>
     </Page>
   );
 }

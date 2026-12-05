@@ -15,6 +15,7 @@ import { Page, useNav } from '../nav.jsx';
 import { Sheet, Group, Row, Bar, useToast, plural } from '../ui.jsx';
 import { syncNow, syncSoon, useSync } from '../sync.js';
 import { TermSheet } from '../term.jsx';
+import { canMake } from '../phonePodcast.js';
 import { findRanges, paint, scrollToRange, flash } from '../find.js';
 
 const SCALE_KEY = 'm-read-scale';
@@ -320,11 +321,10 @@ export default function Course({ id, tab: tab0 = 'cours' }) {
               {qSeen.some((q) => q.stats.right / q.stats.seen < 0.7) && <Row icon="flame" color="#ef4444" title="Mes points faibles" sub="Les questions souvent ratées" onClick={() => nav.push('quiz', { title: 'Points faibles', courseId: id, n: 10, mode: 'weak' })} />}
             </Group>
           )}
-          {course.podcast && (
-            <Group title="Podcast">
-              <Row icon="mic" color="#ec4899" title={course.podcast.title || course.title} sub="Écouter (le PC doit être allumé)" onClick={() => nav.push('podcasts', { title: 'Podcasts', play: id })} />
-            </Group>
-          )}
+          <Group title="Podcast">
+            {course.podcast && <Row icon="mic" color="#ec4899" title={course.podcast.title || course.title} sub="Podcast du PC" onClick={() => nav.push('podcasts', { title: 'Podcasts', play: id })} />}
+            {canMake() && <Row icon="plus" color="#8b5cf6" title="Créer un podcast sur le téléphone" sub="Avec la voix du téléphone, à écouter partout" onClick={() => nav.push('podcastNew', { title: 'Nouveau podcast', courseId: id })} />}
+          </Group>
         </div>
       )}
 

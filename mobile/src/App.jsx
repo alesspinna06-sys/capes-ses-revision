@@ -3,6 +3,7 @@ import Icon from '../../src/components/Icon.jsx';
 import { getCards, useDb } from '../../src/lib/db.js';
 import { dueCards } from '../../src/lib/pick.js';
 import { setJobNotifier } from '../../src/lib/jobs.js';
+import { setTaskNotifier } from '../../src/lib/tasks.js';
 import { useSettings } from '../../src/lib/settings.jsx';
 import { Stack } from './nav.jsx';
 import { useToast } from './ui.jsx';
@@ -18,7 +19,7 @@ import Quiz from './screens/Quiz.jsx';
 import Add from './screens/Add.jsx';
 import More, { Settings } from './screens/More.jsx';
 import Pair from './screens/Pair.jsx';
-import Podcasts from './screens/Podcasts.jsx';
+import Podcasts, { PodcastNew } from './screens/Podcasts.jsx';
 import Syntheses from './screens/Syntheses.jsx';
 import Stats from './screens/Stats.jsx';
 
@@ -29,7 +30,7 @@ const TABS = [
   { id: 'review', label: 'Réviser', icon: 'layers' },
   { id: 'more', label: 'Plus', icon: 'settings' },
 ];
-const SCREENS_WITHOUT_TABS = new Set(['course', 'flash', 'quiz', 'pair', 'podcasts', 'settings', 'stats', 'add']);
+const SCREENS_WITHOUT_TABS = new Set(['course', 'flash', 'quiz', 'pair', 'podcasts', 'settings', 'stats', 'add', 'podcastNew']);
 
 export default function App() {
   const toast = useToast();
@@ -42,7 +43,7 @@ export default function App() {
   const due = dueCards(cards, { newLimit: 20 }).length;
 
   useEffect(() => { try { sessionStorage.setItem('m-tab', tab); } catch { /* */ } }, [tab]);
-  useEffect(() => { setJobNotifier(toast); }, [toast]);
+  useEffect(() => { setJobNotifier(toast); setTaskNotifier(toast); }, [toast]);
 
   // Barre d'état Android assortie au thème
   useEffect(() => {
@@ -112,6 +113,7 @@ export default function App() {
       case 'quiz': return <Quiz courseId={p.courseId} n={p.n} mode={p.mode} title={p.title} />;
       case 'pair': return <Pair link={p.link} />;
       case 'podcasts': return <Podcasts play={p.play} />;
+      case 'podcastNew': return <PodcastNew courseId={p.courseId} />;
       case 'settings': return <Settings />;
       default: return null;
     }

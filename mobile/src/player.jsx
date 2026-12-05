@@ -19,10 +19,10 @@ export function PlayerProvider({ children, onError }) {
 
   useEffect(() => { if (audio.current) audio.current.playbackRate = rate; try { localStorage.setItem('m-podcast-rate', String(rate)); } catch { /* */ } }, [rate, cur]);
 
-  const play = useCallback((id, title) => {
+  const play = useCallback((id, title, src) => {
     const a = audio.current;
     if (cur?.id === id) { if (a.paused) a.play().catch(() => {}); else a.pause(); return; }
-    const url = podcastUrl(id);
+    const url = src || podcastUrl(id);
     if (!url) { onError?.("Associe d'abord l'app à ton PC pour écouter les podcasts."); return; }
     setCur({ id, title }); setLoading(true);
     a.src = url;
@@ -53,14 +53,14 @@ export function PlayerProvider({ children, onError }) {
       <audio ref={audio} preload="metadata"
         onPlay={() => setPlaying(true)} onPause={() => { setPlaying(false); savePos(); }}
         onPlaying={() => setLoading(false)} onWaiting={() => setLoading(true)}
-        onTimeUpdate={(e) => { const a = e.currentTarget; setTime({ t: a.currentTime, d: a.duration || 0 }); if (Math.floor(a.currentTime) % 10 === 0) savePos(); }}
+        onTimeUpdate={(e) => { const a = e.currentTarget; setTime({ t: a.currentTime, d: Number.isFinite(a.duration) ? a.duration : 0 }); if (Math.floor(a.currentTime) % 10 === 0) savePos(); }}
         onEnded={() => { savePos(); setPlaying(false); }}
-        onError={() => { if (!cur) return; setLoading(false); setPlaying(false); onError?.('Podcast injoignable : le PC doit être allumé, logiciel ouvert (Réglages › Téléphone activé).'); }} />
+        onError={() => { if (!cur) return; setLoading(false); setPlaying(false); onError?.(String(cur.id).startsWith('phone:') ? 'Fichier audio introuvable sur le téléphone : recrée le podcast.' : 'Podcast injoignable : le PC doit être allumé, logiciel ouvert (Réglages › Téléphone activé).'); }} />
     </Ctx.Provider>
   );
 }
 
-export const fmtTime = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+export const fmtTime = (s) => { if (!Number.isFinite(s)) return '—'; s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
 export function MiniPlayer({ onOpen, hidden }) {
   const p = usePlayer();
