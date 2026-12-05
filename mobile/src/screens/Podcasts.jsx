@@ -56,7 +56,7 @@ export default function Podcasts({ play: autoplay }) {
   const pc = courses.filter((c) => c.podcast).sort((a, b) => (b.podcast.at || 0) - (a.podcast.at || 0));
 
   const artistOf = (cid) => { const c = byId.get(cid); return c ? c.title : undefined; };
-  const playLocal = (id, e) => p.play(`phone:${id}`, e.title, fileSrc(e), { path: e.path, artist: artistOf(e.courseId || id) });
+  const playLocal = (id, e) => p.play(`phone:${id}`, e.title, fileSrc(e), { path: e.path, artist: artistOf(e.courseId || id), cues: e.cues, lines: e.lines, seconds: e.seconds, mode: e.kind === 'pc' || e.source === 'dialogue' ? 'dialogue' : 'lecture' });
   useEffect(() => {
     if (!autoplay || p.cur) return;
     if (mine[autoplay]) playLocal(autoplay, mine[autoplay]);
@@ -72,7 +72,7 @@ export default function Podcasts({ play: autoplay }) {
       {p.cur && (
         <div className="card glass rise">
           <div className="pod-hero">
-            <div className="pod-art"><Icon name="mic" size={28} /></div>
+            <button className="pod-art" onClick={p.openStudio} aria-label="Plein écran"><Icon name="expand" size={26} /></button>
             <div style={{ flex: 1, minWidth: 0 }}>
               <b style={{ display: 'block', lineHeight: 1.3 }}>{p.cur.title}</b>
               <span className="hint" style={{ margin: 0 }}>{p.loading ? 'Chargement…' : `${fmtTime(p.time.t)} / ${fmtTime(p.time.d)}`}</span>
@@ -137,7 +137,7 @@ export default function Podcasts({ play: autoplay }) {
             return (
               <PodRow key={c.id} icon={on && p.playing ? 'pause' : 'play'} color={on ? 'var(--accent)' : '#ec4899'} title={c.podcast.title || c.title}
                 sub={have ? 'téléchargé sur ce téléphone ✓' : `${mins(c.podcast.seconds) ? `${mins(c.podcast.seconds)} · ` : ''}lecture depuis le PC`}
-                onPlay={() => (have ? playLocal(`pc:${c.id}`, dl) : p.play(c.id, c.podcast.title || c.title, '', { artist: c.title }))}
+                onPlay={() => (have ? playLocal(`pc:${c.id}`, dl) : p.play(c.id, c.podcast.title || c.title, '', { artist: c.title, lines: c.podcast.lines, seconds: c.podcast.seconds }))}
                 action={canMake() && !have && !running.size ? (
                   <button className="nav-btn" aria-label="Télécharger sur le téléphone" onClick={() => downloadPcPodcast(c).catch(() => {})}><Icon name="download" size={18} /></button>
                 ) : null} />

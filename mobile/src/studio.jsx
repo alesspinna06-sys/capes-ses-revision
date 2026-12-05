@@ -1,0 +1,242 @@
+// Lecteur plein écran « studio » : salle de podcast tamisée, deux animatrices en pixel art qui parlent,
+// ondes animées, sous-titres synchronisés (karaoké), avancer / reculer, réplique précédente / suivante.
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import Icon from '../../src/components/Icon.jsx';
+import { usePlayer, fmtTime } from './player.jsx';
+
+// ---------- Personnages en pixel art (16 × 16) ----------
+// . vide · h cheveux · s peau · S ombre de peau · e œil · g lunettes · M bouche · c vêtement · C vêtement foncé · w blanc · p casque
+const HOST = [ // Animatrice : queue de cheval, casque audio, sweat
+  '.....hhhhhh.....',
+  '....hhhhhhhh....',
+  '...hhhhhhhhhh...',
+  '..phhsssssssshp.',
+  '..phsssssssshp..',
+  '...hseessseesh..',
+  '...hsssssssssh..',
+  '...hsssMMMsssh..',
+  '...hhSssssssShh.',
+  '...hh.sSSSs.hh..',
+  '..hhcccccccccc..',
+  '.hhcccccwcccccc.',
+  '..cccccwcccccc..',
+  '.cccccccccccccc.',
+  '.CccccccccccccC.',
+  '.CCccccccccccCC.',
+];
+const GUEST = [ // Experte : cheveux courts, lunettes, veste et chemise
+  '................',
+  '....hhhhhhhh....',
+  '...hhhhhhhhhh...',
+  '...hhhhhhhhhhh..',
+  '...hsssssssssh..',
+  '...hgggsssgggh..',
+  '...hgegsssgegh..',
+  '...hsssssssssh..',
+  '...hsssMMMsssh..',
+  '....SsssssssS...',
+  '.....sSSSs......',
+  '...cccwwwwccc...',
+  '..cccccwwccccc..',
+  '..ccccccwcccccc.',
+  '.cccccccccccccc.',
+  '.CccccccccccccC.',
+];
+const PAL_HOST = { h: '#3b2a4a', s: '#f2c6a0', S: '#d9a27c', e: '#1c1c2b', g: '#1c1c2b', c: '#7c5cff', C: '#5b3fd6', w: '#f4f1ff', p: '#2b2b3a' };
+const PAL_GUEST = { h: '#c46a2c', s: '#e9b48c', S: '#c98c66', e: '#1c1c2b', g: '#2a2f45', c: '#14b8a6', C: '#0f8c7e', w: '#f6f6f6', p: '#2b2b3a' };
+
+const Pixel = memo(({ rows, pal, mouth, blink, flip }) => {
+  const rects = [];
+  rows.forEach((row, y) => {
+    for (let x = 0; x < row.length; x++) {
+      let ch = row[x];
+      if (ch === '.') continue;
+      let col = pal[ch];
+      if (ch === 'M') {
+        // bouche : fermée = trait au milieu, ouverte = trois pixels rouge sombre
+        if (mouth === 0) col = x === row.indexOf('M') + 1 ? '#8a4a48' : pal.s;
+        else col = mouth === 2 ? '#5a1f2a' : (x === row.indexOf('M') + 1 ? '#5a1f2a' : '#8a4a48');
+      }
+      if (ch === 'e' && blink) col = pal.S;
+      rects.push(<rect key={`${x}-${y}`} x={x} y={y} width="1.02" height="1.02" fill={col} />);
+    }
+  });
+  return (
+    <svg viewBox="0 0 16 16" className="px" shapeRendering="crispEdges" style={flip ? { transform: 'scaleX(-1)' } : undefined} aria-hidden="true">
+      {rects}
+    </svg>
+  );
+});
+
+/** Bouche qui bouge quand le personnage parle ; clignement des yeux de temps en temps. */
+function useTalk(active) {
+  const [mouth, setMouth] = useState(0);
+  const [blink, setBlink] = useState(false);
+  useEffect(() => {
+    if (!active) { setMouth(0); return undefined; }
+    let t; const step = () => { setMouth([0, 1, 2, 1, 2, 0, 1][Math.floor(Math.random() * 7)]); t = setTimeout(step, 90 + Math.random() * 110); };
+    step();
+    return () => clearTimeout(t);
+  }, [active]);
+  useEffect(() => {
+    let t; const loop = () => { t = setTimeout(() => { setBlink(true); setTimeout(() => setBlink(false), 140); loop(); }, 2200 + Math.random() * 2600); };
+    loop();
+    return () => clearTimeout(t);
+  }, []);
+  return { mouth, blink };
+}
+
+function Character({ who, speaking, playing, name }) {
+  const { mouth, blink } = useTalk(speaking && playing);
+  return (
+    <div className={`st-char ${who} ${speaking && playing ? 'talk' : ''}`}>
+      <div className="st-name">{name}</div>
+      <div className="st-body">
+        <Pixel rows={who === 'a' ? HOST : GUEST} pal={who === 'a' ? PAL_HOST : PAL_GUEST} mouth={mouth} blink={blink} flip={who === 'b'} />
+      </div>
+      <div className="st-mic" aria-hidden="true"><i /><b /></div>
+    </div>
+  );
+}
+
+// ---------- Sous-titres ----------
+/** Répliques avec leur début : exactes (podcast fait sur le téléphone) ou estimées d'après la longueur du texte. */
+function useCues(cur, duration) {
+  return useMemo(() => {
+    if (!cur) return [];
+    if (cur.cues?.length) return cur.cues.map((c) => ({ t: c.t, s: c.s || 'A', x: c.x }));
+    const lines = (cur.lines || []).filter((l) => l?.text);
+    if (!lines.length || !duration) return [];
+    const w = lines.map((l) => l.text.length + 28);
+    const sum = w.reduce((a, b) => a + b, 0);
+    let acc = 0;
+    return lines.map((l, i) => { const t = (acc / sum) * duration; acc += w[i]; return { t, s: l.speaker === 'B' ? 'B' : 'A', x: l.text }; });
+  }, [cur, duration]);
+}
+
+const BARS = 28;
+
+export default function Studio() {
+  const p = usePlayer();
+  const [shown, setShown] = useState(p.studio);
+  const [closing, setClosing] = useState(false);
+  const [list, setList] = useState(false);
+  const [scrub, setScrub] = useState(null);
+  const listRef = useRef(null);
+  useEffect(() => { setList(false); }, [p.cur?.id]);
+  const drag = useRef(null);
+  const sheetRef = useRef(null);
+
+  useEffect(() => {
+    if (p.studio) { setShown(true); setClosing(false); }
+    else if (shown) { setClosing(true); const t = setTimeout(() => { setShown(false); setClosing(false); }, 380); return () => clearTimeout(t); }
+    return undefined;
+  }, [p.studio]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!p.studio) return undefined;
+    const h = (e) => { e.preventDefault(); p.closeStudio(); };
+    window.addEventListener('m-back', h);
+    return () => window.removeEventListener('m-back', h);
+  }, [p.studio]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const t = scrub ?? p.time.t;
+  const d = p.time.d;
+  const cues = useCues(p.cur, d || p.cur?.seconds || 0);
+  let i = -1;
+  for (let k = 0; k < cues.length; k++) { if (cues[k].t <= t + 0.05) i = k; else break; }
+  const cue = cues[i];
+  const next = cues[i + 1];
+  const frac = cue ? Math.min(1, Math.max(0, (t - cue.t) / Math.max(0.5, (next ? next.t : d || cue.t + 5) - cue.t))) : 0;
+  const lecture = p.cur?.mode === 'lecture';
+  const speaker = cue?.s || 'A';
+
+  useEffect(() => {
+    if (!list || i < 0) return;
+    listRef.current?.querySelector(`[data-i="${i}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [i, list]);
+
+  if (!shown || !p.cur) return null;
+  const goLine = (k) => { const c = cues[Math.max(0, Math.min(cues.length - 1, k))]; if (c) p.seek(c.t + 0.01); };
+  const rates = [0.9, 1, 1.25, 1.5, 1.75];
+  const nextRate = () => p.setRate(rates[(rates.indexOf(p.rate) + 1) % rates.length] || 1);
+
+  // Glisser vers le bas pour fermer
+  const onDown = (e) => { drag.current = { y0: e.clientY, dy: 0 }; sheetRef.current.style.transition = 'none'; };
+  const onMove = (e) => { const g = drag.current; if (!g) return; g.dy = Math.max(0, e.clientY - g.y0); sheetRef.current.style.transform = `translate3d(0,${g.dy}px,0)`; };
+  const onUp = () => {
+    const g = drag.current; drag.current = null; if (!g) return;
+    sheetRef.current.style.transition = ''; sheetRef.current.style.transform = '';
+    if (g.dy > 120) p.closeStudio();
+  };
+
+  return createPortal(
+    <div className={`studio ${closing ? 'closing' : ''} ${p.playing ? 'is-playing' : 'is-paused'}`} ref={sheetRef} role="dialog" aria-label="Lecteur du podcast">
+      <div className="st-head" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
+        <button className="st-btn" onClick={p.closeStudio} aria-label="Réduire"><Icon name="left" size={22} style={{ transform: 'rotate(-90deg)' }} /></button>
+        <div className="st-title"><b>{p.cur.title}</b>{p.cur.artist && <span>{p.cur.artist}</span>}</div>
+        <button className={`st-btn ${list ? 'on' : ''}`} onClick={() => setList((x) => !x)} aria-label="Texte du podcast"><Icon name="text" size={20} /></button>
+      </div>
+
+      {/* La salle */}
+      <div className="st-room">
+        <div className="st-wall" />
+        <div className="st-lamp" />
+        <div className={`st-onair ${p.playing ? 'lit' : ''}`}>ON AIR</div>
+        <div className="st-frame" />
+        <div className="st-chars">
+          <Character who="a" name={lecture ? 'Lecture' : 'Animatrice'} speaking={speaker === 'A'} playing={p.playing} />
+          {!lecture && <Character who="b" name="Experte" speaking={speaker === 'B'} playing={p.playing} />}
+        </div>
+        <div className="st-desk"><span className="st-cup" /><span className="st-laptop" /></div>
+        <div className="st-waves" aria-hidden="true">
+          {Array.from({ length: BARS }, (_, k) => <i key={k} style={{ '--d': `${0.5 + ((k * 37) % 9) / 10}s`, '--o': `${-((k * 53) % 10) / 10}s`, '--h': 0.35 + (((k * 29) % 13) / 13) * 0.65 }} />)}
+        </div>
+      </div>
+
+      {/* Sous-titres ou texte complet */}
+      {list ? (
+        <div className="st-list" ref={listRef}>
+          {cues.length ? cues.map((c, k) => (
+            <button key={k} data-i={k} className={`st-line ${k === i ? 'on' : ''} ${c.s === 'B' ? 'b' : 'a'}`} onClick={() => goLine(k)}>
+              <small>{lecture ? fmtTime(c.t) : `${c.s === 'B' ? 'Experte' : 'Animatrice'} · ${fmtTime(c.t)}`}</small>{c.x}
+            </button>
+          )) : <div className="st-empty">Pas de texte pour ce podcast.</div>}
+        </div>
+      ) : (
+        <div className="st-subs" aria-live="off">
+          {cue ? (
+            <>
+              {!lecture && <span className={`st-who ${speaker === 'B' ? 'b' : 'a'}`}>{speaker === 'B' ? 'Experte' : 'Animatrice'}</span>}
+              <p key={i} className="st-cue" style={{ '--k': frac }}>{cue.x}</p>
+              {next && <p className="st-next">{next.x.length > 90 ? `${next.x.slice(0, 90)}…` : next.x}</p>}
+            </>
+          ) : <p className="st-cue idle">{p.loading ? 'Chargement…' : cues.length ? 'Ça commence…' : 'Sous-titres indisponibles pour ce podcast.'}</p>}
+        </div>
+      )}
+
+      {/* Commandes */}
+      <div className="st-ctrl">
+        <input className="st-range" type="range" min="0" max={d || 1} step="0.5" value={Math.min(t, d || 1)} aria-label="Position"
+          style={{ '--p': d ? t / d : 0 }}
+          onChange={(e) => setScrub(Number(e.target.value))}
+          onPointerUp={() => { if (scrub != null) { p.seek(scrub); setScrub(null); } }}
+          onTouchEnd={() => { if (scrub != null) { p.seek(scrub); setScrub(null); } }}
+          onKeyUp={() => { if (scrub != null) { p.seek(scrub); setScrub(null); } }} />
+        <div className="st-times"><span>{fmtTime(t)}</span><span>-{fmtTime(Math.max(0, d - t))}</span></div>
+        <div className="st-buttons">
+          <button className="st-btn" onClick={() => p.skip(-15)} aria-label="Reculer de 15 secondes"><span className="st-skip">15</span><Icon name="rotate" size={26} /></button>
+          <button className="st-btn" onClick={() => goLine(t - (cue?.t || 0) > 2 ? i : i - 1)} disabled={!cues.length} aria-label="Réplique précédente"><Icon name="left" size={26} /></button>
+          <button className="st-play" onClick={p.toggle} aria-label={p.playing ? 'Pause' : 'Lecture'}><Icon name={p.playing ? 'pause' : 'play'} size={32} /></button>
+          <button className="st-btn" onClick={() => goLine(i + 1)} disabled={!cues.length || i >= cues.length - 1} aria-label="Réplique suivante"><Icon name="right" size={26} /></button>
+          <button className="st-btn" onClick={() => p.skip(30)} aria-label="Avancer de 30 secondes"><span className="st-skip">30</span><Icon name="rotate" size={26} style={{ transform: 'scaleX(-1)' }} /></button>
+        </div>
+        <div className="st-foot">
+          <button className="st-chip" onClick={nextRate} aria-label="Vitesse">×{String(p.rate).replace('.', ',')}</button>
+          <span className="st-hint">{cues.length ? `Réplique ${Math.max(1, i + 1)} / ${cues.length}` : ''}</span>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}

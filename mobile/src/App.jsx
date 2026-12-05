@@ -8,6 +8,7 @@ import { useSettings } from '../../src/lib/settings.jsx';
 import { Stack } from './nav.jsx';
 import { useToast } from './ui.jsx';
 import { MiniPlayer, PlayerProvider } from './player.jsx';
+import Studio from './studio.jsx';
 import { getPair, parsePair, syncNow, syncSoon } from './sync.js';
 import { onBackButton, onDeepLink, setBars } from './native.js';
 import Home from './screens/Home.jsx';
@@ -134,8 +135,8 @@ export default function App() {
           </div>
         ))}
       </div>
-      <MiniPlayer hidden={hideTabs}
-        onOpen={() => { setTab('more'); setTimeout(() => stacks.current.more?.push?.('podcasts', { title: 'Podcasts' }), 30); }} />
+      <MiniPlayer hidden={hideTabs} />
+      <Studio />
       <nav className={`tabbar glass ${hideTabs ? 'hide' : ''}`} style={{ '--i': i }} aria-label="Onglets">
         <span className="tab-pill" />
         {TABS.map((t) => (

@@ -218,6 +218,7 @@ public class PodcastAudioPlugin extends Plugin {
                 File out = new File(musicDir(), fileName + ".wav");
                 byte[] fmt = null;
                 long total = 0;
+                JSArray marks = new JSArray(); // début de chaque partie, en secondes (sous-titres)
                 try (FileOutputStream os = new FileOutputStream(out)) {
                     os.write(new byte[44]);
                     for (int i = 0; i < files.length(); i++) {
@@ -228,6 +229,8 @@ public class PodcastAudioPlugin extends Plugin {
                         if (fmt == null) fmt = ff;
                         else if (le32(ff, 4) != le32(fmt, 4) || le16(ff, 2) != le16(fmt, 2)) continue; // autre format : ignoré
                         byte[] data = (byte[]) w[1];
+                        marks.put(i);
+                        marks.put(total / (double) Math.max(1, le32(fmt, 8)));
                         os.write(data);
                         total += data.length;
                         int bytesPerSec = le32(fmt, 8);
@@ -253,6 +256,7 @@ public class PodcastAudioPlugin extends Plugin {
                 try (RandomAccessFile raf = new RandomAccessFile(out, "rw")) { raf.seek(0); raf.write(h); }
                 JSObject res = publish(out, "audio/x-wav", title);
                 res.put("seconds", total / Math.max(1, le32(fmt, 8)));
+                res.put("marks", marks);
                 call.resolve(res);
             } catch (Exception e) {
                 call.reject("Assemblage du podcast impossible : " + e.getMessage());

@@ -91,24 +91,26 @@ export function PlayerProvider({ children, onError }) {
     if (c) savePos();
     const pos = loadPos()[id] || 0;
     setLoading(true); setTime({ t: pos, d: 0 });
+    if (opts.studio !== false) setStudio(true);
     if (native()) {
       audio.current?.pause();
       const { art, color } = coverArt(title, opts.artist ? `${opts.artist} · podcast` : undefined);
-      setCur({ id, title, native: true });
+      setCur({ id, title, native: true, cues: opts.cues || null, lines: opts.lines || null, mode: opts.mode || 'dialogue', artist: opts.artist || '', seconds: opts.seconds || 0 });
       PodcastAudio.play({ url: opts.path || url, title, artist: opts.artist || 'CAPES SES Révision', start: pos, rate, art, color })
         .catch((e) => { setLoading(false); onError?.(e.message || String(e)); });
       return;
     }
     const a = audio.current;
-    setCur({ id, title, native: false });
+    setCur({ id, title, native: false, cues: opts.cues || null, lines: opts.lines || null, mode: opts.mode || 'dialogue', artist: opts.artist || '', seconds: opts.seconds || 0 });
     a.src = url;
     a.onloadedmetadata = () => { if (pos && pos < a.duration - 5) a.currentTime = pos; a.playbackRate = rate; };
     a.play().catch(() => {});
   }, [rate, onError]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const isNat = () => !!curRef.current?.native;
+  const [studio, setStudio] = useState(false);
   const value = {
-    cur, playing, time, rate, loading, play,
+    cur, playing, time, rate, loading, play, studio, openStudio: () => setStudio(true), closeStudio: () => setStudio(false),
     toggle: () => {
       if (!curRef.current) return;
       if (isNat()) { PodcastAudio.toggle().catch(() => {}); return; }
@@ -127,7 +129,7 @@ export function PlayerProvider({ children, onError }) {
       savePos();
       if (isNat()) PodcastAudio.close().catch(() => {});
       else { const a = audio.current; a.pause(); a.removeAttribute('src'); a.load(); }
-      setCur(null); setPlaying(false);
+      setCur(null); setPlaying(false); setStudio(false);
     },
   };
 
@@ -146,11 +148,11 @@ export function PlayerProvider({ children, onError }) {
 
 export const fmtTime = (s) => { if (!Number.isFinite(s)) return '—'; s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
-export function MiniPlayer({ onOpen, hidden }) {
+export function MiniPlayer({ hidden }) {
   const p = usePlayer();
-  if (!p.cur || hidden) return null;
+  if (!p.cur || hidden || p.studio) return null;
   return (
-    <div className={`mini-player glass ${p.playing ? '' : 'paused'}`} onClick={onOpen} role="button" aria-label="Ouvrir le lecteur">
+    <div className={`mini-player glass ${p.playing ? '' : 'paused'}`} onClick={p.openStudio} role="button" aria-label="Ouvrir le lecteur en plein écran">
       <span className="eq"><i /><i /><i /></span>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="t">{p.cur.title}</div>

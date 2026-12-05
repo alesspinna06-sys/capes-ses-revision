@@ -91,10 +91,13 @@ export function makePhonePodcast(courseId, title, opts) {
       if (old) await audio().remove({ path: old.path, uri: old.uri }).catch(() => {});
       const fileName = `${script.title}`.slice(0, 80);
       const res = await audio().build({ files, pauseMs: opts.source === 'dialogue' ? 350 : 650, fileName, title: script.title });
+      // Sous-titres : début de chaque partie (renvoyé par l'assemblage)
+      const m = res.marks || [];
+      const cues = [];
+      for (let k = 0; k + 1 < m.length; k += 2) { const pt = parts[m[k]]; if (pt) cues.push({ t: m[k + 1], s: pt.speaker, x: pt.text }); }
       setEntry(courseId, {
-        courseId, title: script.title, at: Date.now(), seconds: res.seconds || 0, bytes: res.bytes || 0,
+        cues, courseId, title: script.title, at: Date.now(), seconds: res.seconds || 0, bytes: res.bytes || 0,
         path: res.path, uri: res.uri, mime: res.mime || 'audio/x-wav', kind: 'phone', source: opts.source,
-        lines: opts.source === 'dialogue' ? script.lines : null,
       });
       return 'prêt, aussi dans Musique › CAPES SES';
     },
@@ -115,7 +118,7 @@ export function downloadPcPodcast(course) {
         if (old) await audio().remove({ path: old.path, uri: old.uri }).catch(() => {});
         const title = course.podcast.title || course.title;
         const res = await audio().download({ url, fileName: title.slice(0, 80), title });
-        setEntry(`pc:${course.id}`, { courseId: course.id, title, at: Date.now(), seconds: course.podcast.seconds || 0, bytes: res.bytes || 0, path: res.path, uri: res.uri, mime: res.mime || 'audio/mpeg', kind: 'pc', pcAt: course.podcast.at || 0 });
+        setEntry(`pc:${course.id}`, { lines: course.podcast.lines || null, courseId: course.id, title, at: Date.now(), seconds: course.podcast.seconds || 0, bytes: res.bytes || 0, path: res.path, uri: res.uri, mime: res.mime || 'audio/mpeg', kind: 'pc', pcAt: course.podcast.at || 0 });
       } finally { h?.remove?.(); }
       return 'téléchargé, aussi dans Musique › CAPES SES';
     },
