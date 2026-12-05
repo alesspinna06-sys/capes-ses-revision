@@ -308,6 +308,23 @@ ipcMain.handle('podcast:build', async (e, req) => {
     return { ok: true, ...r, seconds: Math.round(r.bytes / (useAzure ? 12000 : 16000)) };
   } catch (err) { return { ok: false, error: err.message || String(err) }; }
 });
+// Minutage des répliques d'un podcast déjà fait (pour les sous-titres) : tailles des répliques gardées en mémoire disque
+ipcMain.handle('podcast:marks', (_e, q = {}) => {
+  try {
+    const crypto = require('crypto');
+    const lines = (q.lines || []).filter((l) => l && String(l.text || '').trim());
+    const v = q.voices || {};
+    const sizes = lines.map((l) => {
+      const clean = String(l.text).trim();
+      const voice = l.speaker === 'B' ? v.B : v.A;
+      const key = q.engine === 'azure' ? `azure|${voice}|${clean}` : `${q.model || 'eleven_multilingual_v2'}|${voice}|${clean}`;
+      const f = path.join(ttsCacheDir(), `${crypto.createHash('sha1').update(key).digest('hex')}.mp3`);
+      return fs.existsSync(f) ? fs.statSync(f).size : -1;
+    });
+    if (!sizes.length || sizes.some((n) => n < 0)) return { ok: false, error: 'Répliques introuvables dans la mémoire des voix.' };
+    return { ok: true, marks: podcast.marksOf(sizes) };
+  } catch (err) { return { ok: false, error: err.message || String(err) }; }
+});
 ipcMain.handle('podcast:read', (_e, id) => {
   try { return { ok: true, data: fs.readFileSync(podcastFile(id)) }; }
   catch { return { ok: false, error: 'Fichier du podcast introuvable : recrée-le.' }; }

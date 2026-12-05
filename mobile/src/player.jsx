@@ -95,13 +95,13 @@ export function PlayerProvider({ children, onError }) {
     if (native()) {
       audio.current?.pause();
       const { art, color } = coverArt(title, opts.artist ? `${opts.artist} · podcast` : undefined);
-      setCur({ id, title, native: true, cues: opts.cues || null, lines: opts.lines || null, mode: opts.mode || 'dialogue', artist: opts.artist || '', seconds: opts.seconds || 0 });
+      setCur({ id, title, native: true, cues: opts.cues || null, lines: opts.lines || null, mode: opts.mode || 'dialogue', artist: opts.artist || '', seconds: opts.seconds || 0, marks: opts.marks || null });
       PodcastAudio.play({ url: opts.path || url, title, artist: opts.artist || 'CAPES SES Révision', start: pos, rate, art, color })
         .catch((e) => { setLoading(false); onError?.(e.message || String(e)); });
       return;
     }
     const a = audio.current;
-    setCur({ id, title, native: false, cues: opts.cues || null, lines: opts.lines || null, mode: opts.mode || 'dialogue', artist: opts.artist || '', seconds: opts.seconds || 0 });
+    setCur({ id, title, native: false, cues: opts.cues || null, lines: opts.lines || null, mode: opts.mode || 'dialogue', artist: opts.artist || '', seconds: opts.seconds || 0, marks: opts.marks || null });
     a.src = url;
     a.onloadedmetadata = () => { if (pos && pos < a.duration - 5) a.currentTime = pos; a.playbackRate = rate; };
     a.play().catch(() => {});

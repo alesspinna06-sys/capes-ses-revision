@@ -100,11 +100,23 @@ async function writeForPhone(ids) {
   }
 }
 
+/** Podcasts faits avant le minutage : on retrouve le début de chaque réplique (sous-titres exacts sur le téléphone). */
+async function backfillPodcastMarks() {
+  if (!api.podcast?.marks) return;
+  for (const c of await getCourses()) {
+    const p = c.podcast;
+    if (!p || p.marks || !p.lines?.length || !p.voices) continue;
+    const r = await api.podcast.marks({ lines: p.lines, voices: p.voices, engine: p.engine || 'eleven', model: p.model }).catch(() => null);
+    if (r?.ok && r.marks?.length) await updateCourse(c.id, { podcast: { ...p, marks: r.marks } });
+  }
+}
+
 let started = false;
 /** À appeler une fois au démarrage : le logiciel répond au serveur du téléphone. */
 export function startPhoneLibrary() {
   if (started || !api.library) return;
   started = true;
+  setTimeout(() => backfillPodcastMarks().catch(() => {}), 6000);
   api.library.onRequest(({ id, type, payload }) => {
     answer(type, payload).then(
       (data) => api.library.reply(id, true, data),

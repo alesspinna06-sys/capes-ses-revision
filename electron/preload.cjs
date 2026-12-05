@@ -59,6 +59,7 @@ contextBridge.exposeInMainWorld('api', {
   podcast: {
     cancel: (courseId) => ipcRenderer.invoke('podcast:cancel', courseId),
     build: (req) => ipcRenderer.invoke('podcast:build', req),
+    marks: (req) => ipcRenderer.invoke('podcast:marks', req),
     read: (id) => ipcRenderer.invoke('podcast:read', id),
     save: (id, name) => ipcRenderer.invoke('podcast:save', { id, name }),
     remove: (id) => ipcRenderer.invoke('podcast:delete', id),

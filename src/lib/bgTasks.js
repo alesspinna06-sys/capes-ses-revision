@@ -88,7 +88,7 @@ export function startPodcast(courseId, title, opts) {
       ctx.check();
       if (!r.ok) throw new Error(r.error);
       await updateCourse(courseId, {
-        podcast: { title: draft.title, lines: draft.lines, engine: opts.engine, voices: opts.voices, names: opts.names, model: opts.model, length: draft.length || opts.length, at: Date.now(), seconds: r.seconds, bytes: r.bytes },
+        podcast: { title: draft.title, lines: draft.lines, engine: opts.engine, voices: opts.voices, names: opts.names, model: opts.model, length: draft.length || opts.length, at: Date.now(), seconds: r.seconds, bytes: r.bytes, marks: r.marks || null },
         podcastDraft: null,
       });
       return `prêt (${fmtTime(r.seconds)})`;

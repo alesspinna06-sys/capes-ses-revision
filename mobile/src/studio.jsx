@@ -108,7 +108,10 @@ function useCues(cur, duration) {
     if (cur.cues?.length) return cur.cues.map((c) => ({ t: c.t, s: c.s || 'A', x: c.x }));
     const lines = (cur.lines || []).filter((l) => l?.text);
     if (!lines.length || !duration) return [];
-    const w = lines.map((l) => l.text.length + 28);
+    // Minutage exact (début de chaque réplique en fraction du fichier, calculé par le PC)
+    if (cur.marks?.length === lines.length) return lines.map((l, i) => ({ t: cur.marks[i] * duration, s: l.speaker === 'B' ? 'B' : 'A', x: l.text }));
+    // Sinon estimation : longueur du texte + pauses de ponctuation
+    const w = lines.map((l) => l.text.length + 9 * (l.text.match(/[.!?;:…]/g) || []).length + 6);
     const sum = w.reduce((a, b) => a + b, 0);
     let acc = 0;
     return lines.map((l, i) => { const t = (acc / sum) * duration; acc += w[i]; return { t, s: l.speaker === 'B' ? 'B' : 'A', x: l.text }; });
@@ -208,8 +211,12 @@ export default function Studio() {
           {cue ? (
             <>
               {!lecture && <span className={`st-who ${speaker === 'B' ? 'b' : 'a'}`}>{speaker === 'B' ? 'Experte' : 'Animatrice'}</span>}
-              <p key={i} className="st-cue" style={{ '--k': frac }}>{cue.x}</p>
-              {next && <p className="st-next">{next.x.length > 90 ? `${next.x.slice(0, 90)}…` : next.x}</p>}
+              <p key={i} className={`st-cue ${cue.x.length > 260 ? 'xl' : cue.x.length > 160 ? 'l' : cue.x.length > 80 ? 'm' : ''}`}>
+                {/* Karaoké : les mots déjà dits s'éclairent (proportion du temps de la réplique) */}
+                {(() => { const words = cue.x.split(/(\s+)/); const n = words.filter((w) => w.trim()).length; let k = 0; const lit = Math.ceil(frac * n);
+                  return words.map((w, j) => (w.trim() ? <span key={j} className={k++ < lit ? 'w on' : 'w'}>{w}</span> : w)); })()}
+              </p>
+              {next && <p className="st-next"><b>{lecture ? 'Ensuite' : next.s === 'B' ? 'Experte' : 'Animatrice'} · </b>{next.x}</p>}
             </>
           ) : <p className="st-cue idle">{p.loading ? 'Chargement…' : cues.length ? 'Ça commence…' : 'Sous-titres indisponibles pour ce podcast.'}</p>}
         </div>

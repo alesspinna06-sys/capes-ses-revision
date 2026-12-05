@@ -28,7 +28,14 @@ async function buildPodcast({ lines, voices: who }, speakOne, outFile, onProgres
   const buf = Buffer.concat(parts);
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
   fs.writeFileSync(outFile, buf);
-  return { bytes: buf.length };
+  return { bytes: buf.length, marks: marksOf(parts.map((p) => p.length)) };
 }
 
-module.exports = { buildPodcast };
+/** Début de chaque réplique en fraction du fichier (débit constant : octets ∝ durée) → sous-titres exacts. */
+function marksOf(sizes) {
+  const total = sizes.reduce((a, b) => a + b, 0) || 1;
+  let acc = 0;
+  return sizes.map((n) => { const m = acc / total; acc += n; return Math.round(m * 1e5) / 1e5; });
+}
+
+module.exports = { buildPodcast, marksOf };
