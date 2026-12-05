@@ -119,6 +119,8 @@ function useCues(cur, duration) {
 }
 
 const BARS = 28;
+const OFF_KEY = 'm-sub-offset';
+const loadOffsets = () => { try { return JSON.parse(localStorage.getItem(OFF_KEY) || '{}'); } catch { return {}; } };
 
 export default function Studio() {
   const p = usePlayer();
@@ -144,14 +146,21 @@ export default function Studio() {
   }, [p.studio]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const t = scrub ?? p.time.t;
+  const offKey = p.cur?.id;
+  const [offsets, setOffsets] = useState(loadOffsets);
+  const offset = (offKey && offsets[offKey]) || 0;
+  const shift = (dx) => setOffsets((o) => { const n = { ...o, [offKey]: Math.max(-30, Math.min(30, Math.round(((o[offKey] || 0) + dx) * 10) / 10)) }; try { localStorage.setItem(OFF_KEY, JSON.stringify(n)); } catch { /* */ } return n; });
   const d = p.time.d;
   const cues = useCues(p.cur, d || p.cur?.seconds || 0);
+  // Réglage manuel de la synchro du texte (par podcast) : + = le texte avance
+  const ts = t + offset;
   let i = -1;
-  for (let k = 0; k < cues.length; k++) { if (cues[k].t <= t + 0.05) i = k; else break; }
+  for (let k = 0; k < cues.length; k++) { if (cues[k].t <= ts + 0.05) i = k; else break; }
   const cue = cues[i];
   const next = cues[i + 1];
-  const frac = cue ? Math.min(1, Math.max(0, (t - cue.t) / Math.max(0.5, (next ? next.t : d || cue.t + 5) - cue.t))) : 0;
+  const frac = cue ? Math.min(1, Math.max(0, (ts - cue.t) / Math.max(0.5, (next ? next.t : d || cue.t + 5) - cue.t))) : 0;
   const lecture = p.cur?.mode === 'lecture';
+  const exact = !!(p.cur?.cues?.length || p.cur?.marks?.length);
   const speaker = cue?.s || 'A';
 
   useEffect(() => {
@@ -160,7 +169,7 @@ export default function Studio() {
   }, [i, list]);
 
   if (!shown || !p.cur) return null;
-  const goLine = (k) => { const c = cues[Math.max(0, Math.min(cues.length - 1, k))]; if (c) p.seek(c.t + 0.01); };
+  const goLine = (k) => { const c = cues[Math.max(0, Math.min(cues.length - 1, k))]; if (c) p.seek(Math.max(0, c.t - offset + 0.01)); };
   const rates = [0.9, 1, 1.25, 1.5, 1.75];
   const nextRate = () => p.setRate(rates[(rates.indexOf(p.rate) + 1) % rates.length] || 1);
 
@@ -233,14 +242,21 @@ export default function Studio() {
         <div className="st-times"><span>{fmtTime(t)}</span><span>-{fmtTime(Math.max(0, d - t))}</span></div>
         <div className="st-buttons">
           <button className="st-btn" onClick={() => p.skip(-15)} aria-label="Reculer de 15 secondes"><span className="st-skip">15</span><Icon name="rotate" size={26} /></button>
-          <button className="st-btn" onClick={() => goLine(t - (cue?.t || 0) > 2 ? i : i - 1)} disabled={!cues.length} aria-label="Réplique précédente"><Icon name="left" size={26} /></button>
+          <button className="st-btn" onClick={() => goLine(ts - (cue?.t || 0) > 2 ? i : i - 1)} disabled={!cues.length} aria-label="Réplique précédente"><Icon name="left" size={26} /></button>
           <button className="st-play" onClick={p.toggle} aria-label={p.playing ? 'Pause' : 'Lecture'}><Icon name={p.playing ? 'pause' : 'play'} size={32} /></button>
           <button className="st-btn" onClick={() => goLine(i + 1)} disabled={!cues.length || i >= cues.length - 1} aria-label="Réplique suivante"><Icon name="right" size={26} /></button>
           <button className="st-btn" onClick={() => p.skip(30)} aria-label="Avancer de 30 secondes"><span className="st-skip">30</span><Icon name="rotate" size={26} style={{ transform: 'scaleX(-1)' }} /></button>
         </div>
         <div className="st-foot">
           <button className="st-chip" onClick={nextRate} aria-label="Vitesse">×{String(p.rate).replace('.', ',')}</button>
-          <span className="st-hint">{cues.length ? `Réplique ${Math.max(1, i + 1)} / ${cues.length}` : ''}</span>
+          {cues.length > 0 && (
+            <div className="st-sync" title="Si le texte est en retard sur la voix, appuie sur +">
+              <button onClick={() => shift(-1)} aria-label="Texte plus tard">−</button>
+              <span>Texte {offset === 0 ? 'synchro' : `${offset > 0 ? '+' : '−'}${Math.abs(offset)} s`}{exact ? '' : ' · estimé'}</span>
+              <button onClick={() => shift(1)} aria-label="Texte plus tôt">+</button>
+            </div>
+          )}
+          <span className="st-hint">{cues.length ? `${Math.max(1, i + 1)} / ${cues.length}` : ''}</span>
         </div>
       </div>
     </div>,

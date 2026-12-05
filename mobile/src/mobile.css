@@ -538,3 +538,7 @@ textarea.field { min-height: 180px; resize: vertical; line-height: 1.45; }
 .st-cue { background: none; color: #fff; }
 .st-cue .w { color: rgba(255,255,255,.42); transition: color .25s ease; }
 .st-cue .w.on { color: #fff; }
+.st-sync { display: flex; align-items: center; gap: 4px; background: rgba(255,255,255,.08); border-radius: 999px; padding: 3px; font-size: 12.5px; color: rgba(243,238,252,.8); }
+.st-sync button { width: 30px; height: 30px; border-radius: 50%; border: 0; background: rgba(255,255,255,.1); color: #fff; font-size: 17px; font-weight: 700; display: grid; place-items: center; }
+.st-sync button:active { transform: scale(.9); }
+.st-sync span { padding: 0 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
