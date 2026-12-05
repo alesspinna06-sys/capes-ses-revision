@@ -78,7 +78,8 @@ export function Settings() {
 
   const saveKey = async () => {
     const k = key.trim();
-    if (k && !/^[\w-]{20,}$/.test(k)) { toast({ type: 'error', text: "Cette clé ne ressemble pas à une clé Gemini (elle commence en général par « AIza »)." }); return; }
+    // Google donne des clés « AIza… » et maintenant aussi « AQ.… » : on vérifie seulement qu'il n'y a ni espace ni texte trop court
+    if (k && !/^[\w.\-]{20,}$/.test(k)) { toast({ type: 'error', text: "Cette clé semble incomplète : copie-la de nouveau en entier depuis aistudio.google.com (sans espace)." }); return; }
     await api.key.set(k);
     setHasKey(!!k); setKey('');
     toast({ type: 'success', text: k ? 'Clé Gemini enregistrée sur ce téléphone ✓' : 'Clé retirée.' });

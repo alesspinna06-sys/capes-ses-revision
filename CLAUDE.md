@@ -275,3 +275,6 @@ Toute nouvelle version de la base se fait dans `upgrade(db, oldVersion)` avec `i
 - **Définitions** (`mobile/src/term.jsx`) : toucher un mot surligné `mark[data-t]` → feuille avec la définition (`findTerm` : exacte ou variante proche) et ses sources, « Modifier ». Sélectionner un mot (≤ 60 car.) → bouton flottant « Définir « … » » → `defineTerm` avec la clé Gemini du téléphone (paragraphe + titre en contexte, « Chercher sur internet ») ou saisie manuelle → `saveTerm` (glossaire, surlignage, flashcard), puis `syncSoon`.
 - **Recherche dans le texte** (`mobile/src/find.js` : `findRanges` sans accents, `paint` = CSS Highlight `find`/`find-cur`, `flash` = `m-flash`) : barre en verre en bas, 1/N, précédent/suivant. **Marque-pages du PC** surlignés dans leur couleur (`mk-<couleur>`) et listés dans le sommaire (toucher = aller au passage).
 - Testé (Playwright, Pixel 7) : définition d'un mot surligné, ajout d'un mot par sélection (glossaire + surlignage en base), recherche, marque-pages, onglets, Synthèses, Statistiques, et toute la synchronisation de la 1.7.0.
+
+## 5 décembre 2026 — version 1.8.1
+- App Android : la clé Gemini « AQ.… » (nouveau format de Google, avec un point) était refusée par la vérification de Réglages (`/^[\w-]{20,}$/`). La vérification accepte maintenant lettres, chiffres, `_`, `-` et `.` (20 caractères au moins).
