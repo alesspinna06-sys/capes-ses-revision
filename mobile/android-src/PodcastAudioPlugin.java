@@ -254,14 +254,199 @@ public class PodcastAudioPlugin extends Plugin {
                 put16(h, 20, 1);
                 h[36] = 'd'; h[37] = 'a'; h[38] = 't'; h[39] = 'a'; put32(h, 40, (int) total);
                 try (RandomAccessFile raf = new RandomAccessFile(out, "rw")) { raf.seek(0); raf.write(h); }
-                JSObject res = publish(out, "audio/x-wav", title);
-                res.put("seconds", total / Math.max(1, le32(fmt, 8)));
+                double seconds = total / (double) Math.max(1, le32(fmt, 8));
+                JSObject res;
+                File m4a = new File(musicDir(), fileName + ".m4a");
+                if (call.getBoolean("aac", true) && AudioTools.wavToM4a(out, m4a)) {
+                    out.delete();
+                    res = publish(m4a, "audio/mp4", title);
+                } else {
+                    res = publish(out, "audio/x-wav", title);
+                }
+                res.put("seconds", seconds);
                 res.put("marks", marks);
                 call.resolve(res);
             } catch (Exception e) {
                 call.reject("Assemblage du podcast impossible : " + e.getMessage());
             }
         });
+    }
+
+    // ---------- Sous-titres des podcasts du PC : silences entre les répliques ----------
+
+    @PluginMethod
+    public void analyze(PluginCall call) {
+        String path = call.getString("path", "");
+        int minMs = call.getInt("minMs", 160);
+        io.execute(() -> {
+            try {
+                double[] r = AudioTools.silences(path, minMs);
+                JSArray sil = new JSArray();
+                for (int i = 0; i + 1 < r.length - 1; i += 2) { sil.put(r[i]); sil.put(r[i + 1]); }
+                JSObject o = new JSObject();
+                o.put("silences", sil);
+                o.put("duration", r[r.length - 1]);
+                call.resolve(o);
+            } catch (Exception e) {
+                call.reject("Analyse impossible : " + e.getMessage());
+            }
+        });
+    }
+
+    // ---------- Voix Azure (clé gardée sur le téléphone) ----------
+
+    @PluginMethod
+    public void azureToFile(PluginCall call) {
+        String key = call.getString("key", "");
+        String region = call.getString("region", "westeurope");
+        String voice = call.getString("voice", "fr-FR-DeniseNeural");
+        String text = call.getString("text", "");
+        String name = call.getString("name", "part");
+        io.execute(() -> {
+            try {
+                File dir = new File(getContext().getCacheDir(), "tts");
+                if (!dir.exists()) dir.mkdirs();
+                File out = new File(dir, name.replaceAll("[^\\w-]", "_") + ".wav");
+                AudioTools.azureToWav(region.replaceAll("[^a-z0-9]", ""), key, voice, text, out);
+                JSObject o = new JSObject();
+                o.put("path", out.getAbsolutePath());
+                o.put("bytes", out.length());
+                call.resolve(o);
+            } catch (Exception e) {
+                call.reject(e.getMessage());
+            }
+        });
+    }
+
+    // ---------- Sauvegarde dans Téléchargements ----------
+
+    /** Écrit un texte (sauvegarde JSON) dans Téléchargements/CAPES SES. */
+    @PluginMethod
+    public void saveFile(PluginCall call) {
+        String name = call.getString("name", "sauvegarde.json").replaceAll("[\\\\/:*?\"<>|]", " ").trim();
+        String data = call.getString("data", "");
+        String mime = call.getString("mime", "application/json");
+        io.execute(() -> {
+            try {
+                byte[] bytes = data.getBytes("UTF-8");
+                String where, uri = "";
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentResolver cr = getContext().getContentResolver();
+                    ContentValues v = new ContentValues();
+                    v.put(MediaStore.Downloads.DISPLAY_NAME, name);
+                    v.put(MediaStore.Downloads.MIME_TYPE, mime);
+                    v.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + FOLDER);
+                    Uri item = cr.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), v);
+                    if (item == null) throw new IOException("Téléchargements inaccessible");
+                    try (OutputStream os = cr.openOutputStream(item)) { os.write(bytes); }
+                    uri = item.toString();
+                    where = "Téléchargements › " + FOLDER;
+                } else {
+                    File dir = new File(getContext().getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), FOLDER);
+                    if (!dir.exists()) dir.mkdirs();
+                    File f = new File(dir, name);
+                    try (FileOutputStream os = new FileOutputStream(f)) { os.write(bytes); }
+                    where = f.getAbsolutePath();
+                }
+                JSObject o = new JSObject();
+                o.put("where", where);
+                o.put("uri", uri);
+                o.put("bytes", bytes.length);
+                call.resolve(o);
+            } catch (Exception e) {
+                call.reject("Enregistrement impossible : " + e.getMessage());
+            }
+        });
+    }
+
+    // ---------- Mise à jour de l'app en un geste ----------
+
+    @PluginMethod
+    public void installApk(PluginCall call) {
+        String url = call.getString("url", "");
+        if (!url.startsWith("https://")) { call.reject("Adresse de mise à jour invalide."); return; }
+        if (Build.VERSION.SDK_INT >= 26 && !getContext().getPackageManager().canRequestPackageInstalls()) {
+            try {
+                Intent s = new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getContext().getPackageName()));
+                s.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(s);
+            } catch (Exception ignored) { }
+            call.reject("PERMISSION: autorise « Installer des applis inconnues » pour CAPES SES, puis appuie de nouveau sur Mettre à jour.");
+            return;
+        }
+        io.execute(() -> {
+            HttpURLConnection con = null;
+            try {
+                File dir = new File(getContext().getCacheDir(), "maj");
+                if (!dir.exists()) dir.mkdirs();
+                for (File old : dir.listFiles()) old.delete();
+                File out = new File(dir, "CAPES-SES-Mobile.apk");
+                String u = url;
+                for (int hop = 0; hop < 6; hop++) { // GitHub redirige vers son stockage
+                    con = (HttpURLConnection) new URL(u).openConnection();
+                    con.setInstanceFollowRedirects(false);
+                    con.setConnectTimeout(15000);
+                    con.setReadTimeout(60000);
+                    int code = con.getResponseCode();
+                    if (code >= 300 && code < 400) { u = con.getHeaderField("Location"); con.disconnect(); con = null; continue; }
+                    if (code != 200) throw new IOException("GitHub a répondu " + code);
+                    break;
+                }
+                if (con == null) throw new IOException("trop de redirections");
+                long len = con.getContentLengthLong(), done = 0, last = 0;
+                try (InputStream in = con.getInputStream(); FileOutputStream os = new FileOutputStream(out)) {
+                    byte[] buf = new byte[65536]; int n;
+                    while ((n = in.read(buf)) > 0) {
+                        os.write(buf, 0, n); done += n;
+                        if (done - last > 524288) { last = done; JSObject p = new JSObject(); p.put("done", done); p.put("total", len); notifyListeners("apk", p); }
+                    }
+                }
+                Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", out);
+                Intent i = new Intent(Intent.ACTION_VIEW);
+                i.setDataAndType(uri, "application/vnd.android.package-archive");
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(i);
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("Téléchargement de la mise à jour impossible : " + e.getMessage());
+            } finally {
+                if (con != null) con.disconnect();
+            }
+        });
+    }
+
+    // ---------- Widget d'accueil et rappel quotidien ----------
+
+    @PluginMethod
+    public void setWidget(PluginCall call) {
+        android.content.SharedPreferences.Editor e = getContext().getSharedPreferences(StudyWidget.PREFS, android.content.Context.MODE_PRIVATE).edit();
+        e.putInt("due", call.getInt("due", 0));
+        e.putInt("streak", call.getInt("streak", 0));
+        e.putString("course", call.getString("course", ""));
+        e.putString("courseId", call.getString("courseId", ""));
+        e.putString("part", call.getString("part", ""));
+        e.putString("studied", call.getString("studied", ""));
+        e.putLong("at", System.currentTimeMillis());
+        e.apply();
+        StudyWidget.refreshAll(getContext());
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void setReminder(PluginCall call) {
+        boolean on = call.getBoolean("enabled", false);
+        android.content.SharedPreferences.Editor e = getContext().getSharedPreferences(StudyWidget.PREFS, android.content.Context.MODE_PRIVATE).edit();
+        e.putBoolean("remind", on);
+        e.putInt("hour", call.getInt("hour", 19));
+        e.putInt("minute", call.getInt("minute", 0));
+        e.apply();
+        ReminderReceiver.schedule(getContext());
+        if (on && Build.VERSION.SDK_INT >= 33
+            && getContext().checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            && getActivity() != null) {
+            getActivity().requestPermissions(new String[] { android.Manifest.permission.POST_NOTIFICATIONS }, 4711);
+        }
+        call.resolve();
     }
 
     // ---------- Rangement dans Musique ----------
@@ -388,17 +573,32 @@ public class PodcastAudioPlugin extends Plugin {
         PodcastPlayerService.pendingArtist = call.getString("artist", "CAPES SES Révision");
         PodcastPlayerService.pendingStartMs = (long) (call.getDouble("start", 0.0) * 1000);
         PodcastPlayerService.pendingRate = call.getFloat("rate", 1.0f);
-        PodcastPlayerService.pendingArt = null;
-        String art = call.getString("art", "");
-        if (art != null && art.contains(",")) {
-            try {
-                byte[] b = android.util.Base64.decode(art.substring(art.indexOf(',') + 1), android.util.Base64.DEFAULT);
-                PodcastPlayerService.pendingArt = android.graphics.BitmapFactory.decodeByteArray(b, 0, b.length);
-            } catch (Exception ignored) { }
-        }
+        PodcastPlayerService.pendingArt = bitmap(call.getString("art", ""));
         try { PodcastPlayerService.pendingColor = android.graphics.Color.parseColor(call.getString("color", "#4F46E5")); } catch (Exception ignored) { }
+        if (PodcastPlayerService.instance != null) { PodcastPlayerService.instance.playPending(); call.resolve(); return; }
         Intent i = new Intent(getContext(), PodcastPlayerService.class);
         if (Build.VERSION.SDK_INT >= 26) getContext().startForegroundService(i); else getContext().startService(i);
+        call.resolve();
+    }
+
+    private static android.graphics.Bitmap bitmap(String art) {
+        if (art == null || !art.contains(",")) return null;
+        try {
+            byte[] b = android.util.Base64.decode(art.substring(art.indexOf(',') + 1), android.util.Base64.DEFAULT);
+            return android.graphics.BitmapFactory.decodeByteArray(b, 0, b.length);
+        } catch (Exception e) { return null; }
+    }
+
+    /** Épisode à enchaîner à la fin de celui en cours (url vide = aucun). */
+    @PluginMethod
+    public void setNext(PluginCall call) {
+        String url = call.getString("url", "");
+        if (url != null && url.startsWith("file://")) url = Uri.parse(url).getPath();
+        PodcastPlayerService.nextTitle = call.getString("title", "Podcast");
+        PodcastPlayerService.nextArtist = call.getString("artist", "CAPES SES Révision");
+        PodcastPlayerService.nextStartMs = (long) (call.getDouble("start", 0.0) * 1000);
+        PodcastPlayerService.nextArt = bitmap(call.getString("art", ""));
+        PodcastPlayerService.nextUrl = url == null || url.isEmpty() ? null : url;
         call.resolve();
     }
 
@@ -413,6 +613,7 @@ public class PodcastAudioPlugin extends Plugin {
     @PluginMethod public void resume(PluginCall call) { PodcastPlayerService s = svc(call); if (s == null) return; s.resume(); call.resolve(); }
     @PluginMethod public void seek(PluginCall call) { PodcastPlayerService s = svc(call); if (s == null) return; s.seek((long) (call.getDouble("seconds", 0.0) * 1000)); call.resolve(); }
     @PluginMethod public void setRate(PluginCall call) { PodcastPlayerService s = svc(call); if (s == null) return; s.setRate(call.getFloat("rate", 1.0f)); call.resolve(); }
+    @PluginMethod public void setSleep(PluginCall call) { PodcastPlayerService s = svc(call); if (s == null) return; s.setSleep((long) (call.getDouble("seconds", 0.0) * 1000)); call.resolve(); }
     @PluginMethod public void close(PluginCall call) { PodcastPlayerService s = svc(call); if (s == null) return; s.stopAll(); call.resolve(); }
     @PluginMethod public void state(PluginCall call) {
         PodcastPlayerService s = PodcastPlayerService.instance;

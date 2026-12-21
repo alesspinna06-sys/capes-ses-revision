@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Icon from '../../../src/components/Icon.jsx';
 import { getQuestions, putQuestion, addHistory, refreshViews } from '../../../src/lib/db.js';
 import { pickQuestions } from '../../../src/lib/pick.js';
@@ -48,7 +48,12 @@ export default function Quiz({ courseId, n = 10, mode = 'mix', title }) {
     refreshViews(); syncSoon(1500);
   }, [done]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Quitter en cours de route : les statistiques affichées doivent suivre
+  const answered = useRef(false);
+  useEffect(() => () => { if (answered.current) { refreshViews(); syncSoon(1500); } }, []);
+
   const check = () => {
+    answered.current = true;
     const good = same(sel, q.correct);
     setChecked(true);
     setResults((r) => [...r, good]);

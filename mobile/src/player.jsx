@@ -41,7 +41,9 @@ export function coverArt(title, sub = 'CAPES SES · Podcast') {
   } catch { return { art: '', color: '#4f46e5' }; }
 }
 
-const native = () => canMake() && !window.__fakePodcastAudio;
+// Essais : un faux lecteur (window.__fakePodcastAudio.play) remplace celui d'Android
+const native = () => canMake() && (!window.__fakePodcastAudio || !!window.__fakePodcastAudio.play);
+const nat = () => window.__fakePodcastAudio || PodcastAudio;
 
 export function PlayerProvider({ children, onError }) {
   const audio = useRef(null);
@@ -60,25 +62,77 @@ export function PlayerProvider({ children, onError }) {
     try { localStorage.setItem(POS, JSON.stringify(all)); } catch { /* */ }
   };
 
+  // File d'écoute et minuterie de sommeil
+  const [queue, setQueue] = useState([]);        // [{ id, title, src, opts }]
+  const queueRef = useRef(queue); queueRef.current = queue;
+  const [sleep, setSleepState] = useState(null); // null | { end: true } | { until }
+  const sleepRef = useRef(sleep); sleepRef.current = sleep;
+  const curOf = (id, title, opts, onAndroid) => ({ id, title, native: onAndroid, cues: opts.cues || null, lines: opts.lines || null, mode: opts.mode || 'dialogue', artist: opts.artist || '', seconds: opts.seconds || 0, marks: opts.marks || null });
+  const upNext = () => (sleepRef.current?.end ? null : queueRef.current[0] || null);
+  /** Fin d'un épisode : passe au suivant de la file (sur Android, le lecteur natif a déjà enchaîné). */
+  const advance = () => {
+    const c = curRef.current;
+    if (c) { const all = loadPos(); delete all[c.id]; try { localStorage.setItem(POS, JSON.stringify(all)); } catch { /* */ } }
+    if (sleepRef.current?.end) setSleepState(null);
+    const n = upNext();
+    if (!n) return;
+    setQueue((q) => q.filter((x) => x.id !== n.id));
+    const pos = loadPos()[n.id] || 0;
+    setTime({ t: pos, d: 0 }); setLoading(true);
+    const nc = curOf(n.id, n.title, n.opts || {}, native()); curRef.current = nc; setCur(nc);
+    if (!native()) {
+      const a = audio.current; a.src = n.src || podcastUrl(n.id);
+      a.onloadedmetadata = () => { if (pos && pos < a.duration - 5) a.currentTime = pos; a.playbackRate = rateRef.current; };
+      a.play().catch(() => {});
+    }
+  };
+  const advanceRef = useRef(advance); advanceRef.current = advance;
+  const rateRef = useRef(rate); rateRef.current = rate;
+  useEffect(() => {
+    if (!native() || !cur) return;
+    const n = upNext();
+    if (!n) { nat().setNext({ url: '' }).catch(() => {}); return; }
+    const o = n.opts || {};
+    const { art } = coverArt(n.title, o.artist ? `${o.artist} · podcast` : undefined);
+    nat().setNext({ url: o.path || n.src || podcastUrl(n.id), title: n.title, artist: o.artist || 'CAPES SES Révision', start: loadPos()[n.id] || 0, art }).catch(() => {});
+  }, [queue, sleep, cur?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!sleep?.until) return undefined;
+    const ms = Math.max(0, sleep.until - Date.now());
+    const t = setTimeout(() => { setSleepState(null); if (!curRef.current?.native) audio.current?.pause(); }, ms);
+    return () => clearTimeout(t);
+  }, [sleep]);
+  /** minutes, 'end' (fin de l'épisode) ou 0 (annuler). */
+  const setSleep = (v) => {
+    setSleepState(!v ? null : v === 'end' ? { end: true } : { until: Date.now() + v * 60000 });
+    if (curRef.current?.native) nat().setSleep({ seconds: typeof v === 'number' ? v * 60 : 0 }).catch(() => {});
+  };
+  const enqueue = (item) => {
+    if (curRef.current?.id === item.id) return false;
+    setQueue((q) => (q.some((x) => x.id === item.id) ? q : [...q, item]));
+    return true;
+  };
+
   // Lecteur d'Android : événements de la session média (Now Bar, écran verrouillé, casque)
   useEffect(() => {
     if (!native()) return undefined;
-    const h = PodcastAudio.addListener('player', (s) => {
+    const h = nat().addListener('player', (s) => {
       if (!curRef.current?.native) return;
       if (s.error) { setLoading(false); setPlaying(false); onError?.(s.error); return; }
+      if (s.ended) { setPlaying(false); setLoading(false); advanceRef.current(); return; }
       setPlaying(!!s.playing);
       if (s.duration > 0) setLoading(false);
       setTime({ t: s.position || 0, d: s.duration || 0 });
       if (!s.playing || Math.floor(s.position) % 10 === 0) savePos(s.position, s.duration);
     });
     // Retour dans l'app : on reprend l'état du lecteur d'Android
-    PodcastAudio.state().then((s) => { if (!s.active) return; setTime({ t: s.position, d: s.duration }); setPlaying(s.playing); }).catch(() => {});
+    nat().state().then((s) => { if (!s.active) return; setTime({ t: s.position, d: s.duration }); setPlaying(s.playing); }).catch(() => {});
     return () => { h.then((x) => x.remove()).catch(() => {}); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     try { localStorage.setItem('m-podcast-rate', String(rate)); } catch { /* */ }
-    if (curRef.current?.native) PodcastAudio.setRate({ rate }).catch(() => {});
+    if (curRef.current?.native) nat().setRate({ rate }).catch(() => {});
     else if (audio.current) audio.current.playbackRate = rate;
   }, [rate, cur]);
 
@@ -89,19 +143,20 @@ export function PlayerProvider({ children, onError }) {
     const url = src || podcastUrl(id);
     if (!url) { onError?.("Associe d'abord l'app à ton PC pour écouter les podcasts."); return; }
     if (c) savePos();
+    setQueue((q) => q.filter((x) => x.id !== id));
     const pos = loadPos()[id] || 0;
     setLoading(true); setTime({ t: pos, d: 0 });
     if (opts.studio !== false) setStudio(true);
     if (native()) {
       audio.current?.pause();
       const { art, color } = coverArt(title, opts.artist ? `${opts.artist} · podcast` : undefined);
-      setCur({ id, title, native: true, cues: opts.cues || null, lines: opts.lines || null, mode: opts.mode || 'dialogue', artist: opts.artist || '', seconds: opts.seconds || 0, marks: opts.marks || null });
-      PodcastAudio.play({ url: opts.path || url, title, artist: opts.artist || 'CAPES SES Révision', start: pos, rate, art, color })
+      setCur(curOf(id, title, opts, true));
+      nat().play({ url: opts.path || url, title, artist: opts.artist || 'CAPES SES Révision', start: pos, rate, art, color })
         .catch((e) => { setLoading(false); onError?.(e.message || String(e)); });
       return;
     }
     const a = audio.current;
-    setCur({ id, title, native: false, cues: opts.cues || null, lines: opts.lines || null, mode: opts.mode || 'dialogue', artist: opts.artist || '', seconds: opts.seconds || 0, marks: opts.marks || null });
+    setCur(curOf(id, title, opts, false));
     a.src = url;
     a.onloadedmetadata = () => { if (pos && pos < a.duration - 5) a.currentTime = pos; a.playbackRate = rate; };
     a.play().catch(() => {});
@@ -113,11 +168,11 @@ export function PlayerProvider({ children, onError }) {
     cur, playing, time, rate, loading, play, studio, openStudio: () => setStudio(true), closeStudio: () => setStudio(false),
     toggle: () => {
       if (!curRef.current) return;
-      if (isNat()) { PodcastAudio.toggle().catch(() => {}); return; }
+      if (isNat()) { nat().toggle().catch(() => {}); return; }
       const a = audio.current; if (!a.src) return; if (a.paused) a.play().catch(() => {}); else a.pause();
     },
     seek: (t) => {
-      if (isNat()) { PodcastAudio.seek({ seconds: t }).catch(() => {}); setTime((x) => ({ ...x, t })); return; }
+      if (isNat()) { nat().seek({ seconds: t }).catch(() => {}); setTime((x) => ({ ...x, t })); return; }
       audio.current.currentTime = Math.max(0, Math.min(t, audio.current.duration || t));
     },
     skip: (sec) => {
@@ -125,9 +180,12 @@ export function PlayerProvider({ children, onError }) {
       value.seek(t);
     },
     setRate,
+    queue, enqueue, dequeue: (id) => setQueue((q) => q.filter((x) => x.id !== id)), sleep, setSleep,
+    skipToNext: () => { const n = queueRef.current[0]; if (n) play(n.id, n.title, n.src, { ...n.opts, studio: false }); },
     close: () => {
+      setQueue([]); setSleep(0);
       savePos();
-      if (isNat()) PodcastAudio.close().catch(() => {});
+      if (isNat()) nat().close().catch(() => {});
       else { const a = audio.current; a.pause(); a.removeAttribute('src'); a.load(); }
       setCur(null); setPlaying(false); setStudio(false);
     },
@@ -140,7 +198,7 @@ export function PlayerProvider({ children, onError }) {
         onPlay={() => setPlaying(true)} onPause={() => { setPlaying(false); savePos(); }}
         onPlaying={() => setLoading(false)} onWaiting={() => setLoading(true)}
         onTimeUpdate={(e) => { const a = e.currentTarget; setTime({ t: a.currentTime, d: Number.isFinite(a.duration) ? a.duration : 0 }); if (Math.floor(a.currentTime) % 10 === 0) savePos(a.currentTime, a.duration); }}
-        onEnded={() => { savePos(); setPlaying(false); }}
+        onEnded={() => { setPlaying(false); advance(); }}
         onError={() => { if (!cur || cur.native) return; setLoading(false); setPlaying(false); onError?.(String(cur.id).startsWith('phone:') ? 'Fichier audio introuvable sur le téléphone : recrée le podcast.' : 'Podcast injoignable : le PC doit être allumé, logiciel ouvert (Réglages › Téléphone activé).'); }} />
     </Ctx.Provider>
   );

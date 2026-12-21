@@ -34,7 +34,7 @@ export default function Home({ goTab }) {
 
   return (
     <Page title={hello()} sub={date.charAt(0).toUpperCase() + date.slice(1)} onRefresh={sync.pair ? doSync : undefined}
-      right={<button className="nav-btn" onClick={() => nav.push('add', { title: 'Ajouter un cours' })} aria-label="Ajouter un cours"><Icon name="plus" size={24} /></button>}>
+      right={<><button className="nav-btn" onClick={() => nav.push('search', { title: 'Rechercher' })} aria-label="Rechercher partout"><Icon name="search" size={22} /></button><button className="nav-btn" onClick={() => nav.push('add', { title: 'Ajouter un cours' })} aria-label="Ajouter un cours"><Icon name="plus" size={24} /></button></>}>
       <div className="rise">
         <div className="hero">
           <div className="big">{due.length}</div>
@@ -72,7 +72,7 @@ export default function Home({ goTab }) {
 
         <Group title="Synchronisation avec le PC">
           {sync.pair ? (
-            <Row icon="refresh" color="#0ea5e9" title={sync.busy ? 'Synchronisation…' : 'Synchroniser maintenant'}
+            <Row icon="refresh" color="#0ea5e9" title={sync.busy ? sync.progress?.label || 'Synchronisation…' : 'Synchroniser maintenant'}
               sub={sync.error ? sync.error : `${sync.pair.host || 'PC'} · ${ago(sync.pair.lastAt)}`}
               onClick={sync.busy ? undefined : doSync} chevron={false} end={sync.busy ? <span className="spin-sm" /> : null} />
           ) : (

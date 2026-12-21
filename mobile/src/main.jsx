@@ -1,3 +1,4 @@
+import './first-run.js';
 import { createRoot } from 'react-dom/client';
 import App from './App.jsx';
 import { SettingsProvider } from '../../src/lib/settings.jsx';
@@ -14,13 +15,6 @@ import '../../src/styles/global.css';
 import '../../src/styles/course-styles.css';
 import '../../src/styles/themes.css';
 import './mobile.css';
-
-// Premier lancement : le téléphone garde le verre et les animations (le PC les coupe sur les petites machines)
-try {
-  const KEY = 'capes-ses-settings';
-  const s = JSON.parse(localStorage.getItem(KEY) || '{}');
-  if (!('liteMode' in s)) localStorage.setItem(KEY, JSON.stringify({ ...s, liteMode: false, motion: 'full' }));
-} catch { /* stockage indisponible */ }
 
 document.body.classList.add('m');
 createRoot(document.getElementById('root')).render(

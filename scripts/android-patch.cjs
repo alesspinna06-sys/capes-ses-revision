@@ -35,6 +35,25 @@ edit(path.join(app, 'src', 'main', 'AndroidManifest.xml'), (s) => {
   if (!s.includes('PodcastPlayerService')) {
     s = s.replace('</application>', '    <service android:name=".PodcastPlayerService" android:exported="false" android:foregroundServiceType="mediaPlayback" />\n    </application>');
   }
+  if (!s.includes('REQUEST_INSTALL_PACKAGES')) {
+    s = s.replace('<uses-permission android:name="android.permission.INTERNET" />',
+      '<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />');
+  }
+  // Pas de copie vers la sauvegarde Google : elle contiendrait les clés Gemini et Azure gardées dans l'app
+  s = s.replace('android:allowBackup="true"', 'android:allowBackup="false"');
+  if (!s.includes('StudyWidget')) {
+    s = s.replace('</application>', `    <receiver android:name=".StudyWidget" android:exported="false" android:label="CAPES SES">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_study_info" />
+        </receiver>
+        <receiver android:name=".ReminderReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>`);
+  }
   if (!s.includes('usesCleartextTraffic')) s = s.replace('<application', '<application\n        android:usesCleartextTraffic="true"');
   if (!s.includes('android:scheme="capesses"')) {
     s = s.replace(/(<activity[\s\S]*?android:name="\.MainActivity"[\s\S]*?<\/intent-filter>)/, `$1
@@ -44,6 +63,7 @@ edit(path.join(app, 'src', 'main', 'AndroidManifest.xml'), (s) => {
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="capesses" android:host="pair" />
+                <data android:scheme="capesses" android:host="open" />
             </intent-filter>`);
   }
   return s;
@@ -67,7 +87,7 @@ for (const f of fs.readdirSync(srcJava)) fs.copyFileSync(path.join(srcJava, f), 
 
 // Vérification : tout est en place
 const man = fs.readFileSync(path.join(app, 'src', 'main', 'AndroidManifest.xml'), 'utf8');
-for (const k of ['android.permission.CAMERA', 'usesCleartextTraffic', 'android:scheme="capesses"', 'PodcastPlayerService', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK']) {
+for (const k of ['android:allowBackup="false"', 'StudyWidget', 'ReminderReceiver', 'REQUEST_INSTALL_PACKAGES', 'android:host="open"', 'android.permission.CAMERA', 'usesCleartextTraffic', 'android:scheme="capesses"', 'PodcastPlayerService', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK']) {
   if (!man.includes(k)) throw new Error(`Manifeste Android : ${k} manquant`);
 }
 

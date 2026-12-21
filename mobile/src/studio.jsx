@@ -4,6 +4,8 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Icon from '../../src/components/Icon.jsx';
 import { usePlayer, fmtTime } from './player.jsx';
+import { Sheet } from './ui.jsx';
+import { estimateStarts, toCues } from './align.js';
 
 // ---------- Personnages en pixel art (16 × 16) ----------
 // . vide · h cheveux · s peau · S ombre de peau · e œil · g lunettes · M bouche · c vêtement · C vêtement foncé · w blanc · p casque
@@ -108,13 +110,7 @@ function useCues(cur, duration) {
     if (cur.cues?.length) return cur.cues.map((c) => ({ t: c.t, s: c.s || 'A', x: c.x }));
     const lines = (cur.lines || []).filter((l) => l?.text);
     if (!lines.length || !duration) return [];
-    // Minutage exact (début de chaque réplique en fraction du fichier, calculé par le PC)
-    if (cur.marks?.length === lines.length) return lines.map((l, i) => ({ t: cur.marks[i] * duration, s: l.speaker === 'B' ? 'B' : 'A', x: l.text }));
-    // Sinon estimation : longueur du texte + pauses de ponctuation
-    const w = lines.map((l) => l.text.length + 9 * (l.text.match(/[.!?;:…]/g) || []).length + 6);
-    const sum = w.reduce((a, b) => a + b, 0);
-    let acc = 0;
-    return lines.map((l, i) => { const t = (acc / sum) * duration; acc += w[i]; return { t, s: l.speaker === 'B' ? 'B' : 'A', x: l.text }; });
+    return toCues(lines, estimateStarts(lines, duration, cur.marks));
   }, [cur, duration]);
 }
 
@@ -130,6 +126,9 @@ export default function Studio() {
   const [scrub, setScrub] = useState(null);
   const listRef = useRef(null);
   useEffect(() => { setList(false); }, [p.cur?.id]);
+  const [more, setMore] = useState(false); // file d'écoute et minuterie
+  const moreRef = useRef(false); moreRef.current = more;
+  const swipe = useRef(null);
   const drag = useRef(null);
   const sheetRef = useRef(null);
 
@@ -140,7 +139,7 @@ export default function Studio() {
   }, [p.studio]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!p.studio) return undefined;
-    const h = (e) => { e.preventDefault(); p.closeStudio(); };
+    const h = (e) => { if (e.defaultPrevented || moreRef.current) return; e.preventDefault(); p.closeStudio(); };
     window.addEventListener('m-back', h);
     return () => window.removeEventListener('m-back', h);
   }, [p.studio]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -216,7 +215,15 @@ export default function Studio() {
           )) : <div className="st-empty">Pas de texte pour ce podcast.</div>}
         </div>
       ) : (
-        <div className="st-subs" aria-live="off">
+        <div className="st-subs" aria-live="off"
+          onPointerDown={(e) => { swipe.current = { x: e.clientX, y: e.clientY }; }}
+          onPointerCancel={() => { swipe.current = null; }}
+          onPointerUp={(e) => {
+            // Glisser à gauche = réplique suivante, à droite = précédente
+            const g = swipe.current; swipe.current = null; if (!g || !cues.length) return;
+            const dx = e.clientX - g.x; if (Math.abs(dx) < 55 || Math.abs(e.clientY - g.y) > Math.abs(dx) * 0.8) return;
+            navigator.vibrate?.(6); goLine(dx < 0 ? i + 1 : i - 1);
+          }}>
           {cue ? (
             <>
               {!lecture && <span className={`st-who ${speaker === 'B' ? 'b' : 'a'}`}>{speaker === 'B' ? 'Experte' : 'Animatrice'}</span>}
@@ -256,9 +263,24 @@ export default function Studio() {
               <button onClick={() => shift(1)} aria-label="Texte plus tôt">+</button>
             </div>
           )}
+          <button className={`st-chip ${p.sleep || p.queue.length ? 'on' : ''}`} onClick={() => setMore(true)} aria-label="File d'écoute et minuterie"><Icon name="clock" size={16} />{p.queue.length ? ` ${p.queue.length}` : ''}</button>
           <span className="st-hint">{cues.length ? `${Math.max(1, i + 1)} / ${cues.length}` : ''}</span>
         </div>
       </div>
+      <Sheet open={more} onClose={() => setMore(false)} title="Minuterie et file d'écoute">
+        <div className="label" style={{ marginTop: 0 }}>Arrêter la lecture {p.sleep?.until ? `à ${new Date(p.sleep.until).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` : ''}</div>
+        <div className="chips" style={{ flexWrap: 'wrap', margin: 0, padding: 0 }}>
+          {[[0, 'Jamais'], [10, '10 min'], [20, '20 min'], [30, '30 min'], [45, '45 min'], ['end', "Fin de l'épisode"]].map(([v, l]) => (
+            <button key={v} className={`mchip ${(v === 0 && !p.sleep) || (v === 'end' && p.sleep?.end) ? 'on' : ''}`} onClick={() => p.setSleep(v)}>{l}</button>
+          ))}
+        </div>
+        <div className="label">À suivre</div>
+        {p.queue.map((q) => (
+          <div key={q.id} className="queue-i"><span>{q.title}</span><button className="nav-btn" onClick={() => p.dequeue(q.id)} aria-label={`Retirer « ${q.title} »`}><Icon name="x" size={18} /></button></div>
+        ))}
+        {p.queue.length > 0 ? <button className="mbtn soft" style={{ marginTop: 10 }} onClick={() => { p.skipToNext(); setMore(false); }}><Icon name="play" size={17} /> Passer au suivant</button>
+          : <div className="hint" style={{ marginTop: 0 }}>Rien pour l'instant : dans Podcasts, touche + à côté d'un épisode pour l'écouter à la suite.</div>}
+      </Sheet>
     </div>,
     document.body,
   );

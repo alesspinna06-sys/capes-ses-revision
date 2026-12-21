@@ -4,8 +4,7 @@ import { getCourses, getFolders, useDb } from '../../../src/lib/db.js';
 import { Page, useNav } from '../nav.jsx';
 import { Group, Row, useToast } from '../ui.jsx';
 import { syncNow, useSync } from '../sync.js';
-
-const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+import { norm, groupCourses } from '../util.js';
 const words = (s) => (String(s || '').match(/\S+/g) || []).length;
 
 export default function Courses({ goTab }) {
@@ -18,21 +17,13 @@ export default function Courses({ goTab }) {
   const [filter, setFilter] = useState('all');
 
   const groups = useMemo(() => {
-    const fById = new Map(folders.map((f) => [f.id, f]));
     const list = courses.filter((c) => {
       if (filter === 'todo' && c.acquired) return false;
       if (filter === 'done' && !c.acquired) return false;
       if (filter.startsWith('f:') && c.folderId !== filter.slice(2)) return false;
       return !q || norm(`${c.title} ${c.subject}`).includes(norm(q));
     });
-    const map = new Map();
-    for (const c of list) {
-      const f = c.folderId && fById.get(c.folderId);
-      const key = f ? `f:${f.id}` : `s:${c.subject || ''}`;
-      if (!map.has(key)) map.set(key, { key, name: f ? f.name : c.subject || 'Sans dossier', color: f?.color || null, items: [] });
-      map.get(key).items.push(c);
-    }
-    return [...map.values()].sort((a, b) => (a.key.startsWith('f:') === b.key.startsWith('f:') ? a.name.localeCompare(b.name, 'fr') : a.key.startsWith('f:') ? -1 : 1));
+    return groupCourses(list, folders);
   }, [courses, folders, q, filter]);
 
   const refresh = sync.pair ? async () => { try { await syncNow(); } catch (e) { toast({ type: 'error', text: e.message }); } } : undefined;
@@ -41,6 +32,7 @@ export default function Courses({ goTab }) {
     <Page title="Cours" onRefresh={refresh}
       right={<button className="nav-btn" onClick={() => nav.push('add', { title: 'Ajouter un cours' })} aria-label="Ajouter un cours"><Icon name="plus" size={24} /></button>}>
       <label className="m-search"><Icon name="search" size={17} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Rechercher un cours" type="search" /></label>
+      {q.trim().length > 1 && <button className="mbtn soft sm" style={{ width: '100%', marginBottom: 10 }} onClick={() => nav.push('search', { title: 'Rechercher', q: q.trim() })}><Icon name="search" size={16} /> Chercher « {q.trim()} » dans tout le contenu</button>}
       <div className="chips">
         {[['all', 'Tous'], ['todo', 'À réviser'], ['done', 'Acquis']].map(([v, l]) => (
           <button key={v} className={`mchip ${filter === v ? 'on' : ''}`} onClick={() => setFilter(v)}>{l}</button>

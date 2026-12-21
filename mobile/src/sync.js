@@ -2,7 +2,7 @@
 // Le téléphone envoie ce qui a changé chez lui depuis la dernière fois, le PC répond avec ce qui a changé chez lui.
 // Pour chaque cours, carte, question ou dossier, la version la plus récente gagne ; les suppressions voyagent aussi.
 import { useEffect, useState } from 'react';
-import { syncSnapshot, syncApply } from '../../src/lib/db.js';
+import { syncSnapshot, syncApply, shiftTimes } from '../../src/lib/db.js';
 
 const KEY = 'capes-mobile-pair';
 const listeners = new Set();
@@ -86,27 +86,78 @@ export async function pair(p) {
 }
 
 let running = null;
+
+/** Découpe un lot de changements en paquets d'environ `budget` caractères. */
+function splitChanges(changes, budget = 5e6) {
+  const keys = Object.keys(changes).filter((k) => Array.isArray(changes[k]));
+  const out = []; let cur = {}; let size = 0; let empty = true;
+  const flush = () => { if (!empty) out.push(cur); cur = {}; size = 0; empty = true; };
+  for (const k of keys) for (const r of changes[k]) {
+    const n = JSON.stringify(r).length;
+    if (!empty && size + n > budget) flush();
+    (cur[k] ||= []).push(r); size += n; empty = false;
+  }
+  flush();
+  return out;
+}
+const countOf = (c) => ['courses', 'flashcards', 'questions', 'folders', 'tombstones'].reduce((a, k) => a + (c?.[k]?.length || 0), 0);
+
 /** Synchronise maintenant (une seule à la fois). Renvoie le bilan ou lève une erreur lisible. */
 export function syncNow({ quiet = false } = {}) {
   if (running) return running;
   const p = load();
   if (!p) return Promise.reject(new Error("L'app n'est pas encore associée à ton PC."));
-  set({ busy: true, error: quiet ? state.error : '' });
+  set({ busy: true, error: quiet ? state.error : '', progress: null });
   running = (async () => {
     const started = Date.now();
+    // Écart d'horloge entre le PC et le téléphone (sinon « le plus récent gagne » peut se tromper)
+    const t0 = Date.now();
+    const { data: ping, base } = await request(p, '/api/ping', { timeout: 8000 });
+    const t1 = Date.now();
+    const raw = ping.at ? ping.at - (t0 + t1) / 2 : 0;
+    const skew = Math.abs(raw) > 3000 ? Math.round(raw) : 0; // PC − téléphone
     const changes = await syncSnapshot(p.lastLocal || 0);
-    const sent = (changes.courses?.length || 0) + (changes.flashcards?.length || 0) + (changes.questions?.length || 0) + (changes.folders?.length || 0) + (changes.tombstones?.length || 0);
-    const big = (changes.media?.length || 0) > 0 || (p.lastRemote || 0) === 0;
-    const { data, base } = await request(p, '/api/sync', { method: 'POST', body: JSON.stringify({ since: p.lastRemote || 0, changes }), timeout: big ? 240000 : 90000 });
-    const got = await syncApply(data.changes || {});
-    const next = { ...load(), via: base, lastRemote: data.now || Date.now(), lastLocal: started, lastAt: Date.now() };
+    const sent = countOf(changes);
+    let got = { added: 0, updated: 0, deleted: 0 };
+    let now;
+    const pp = { ...p, via: base };
+    if ((ping.sync || 0) >= 2) {
+      // 1. Envoi par paquets, remis à l'heure du PC
+      const parts = splitChanges(shiftTimes(changes, skew));
+      for (let k = 0; k < parts.length; k++) {
+        set({ progress: { label: `Envoi ${k + 1}/${parts.length}` } });
+        await request(pp, '/api/sync', { method: 'POST', body: JSON.stringify({ phase: 'push', since: p.lastRemote || 0, changes: parts[k] }), timeout: 180000 });
+      }
+      // 2. Réception par paquets
+      let page = 0;
+      while (page != null) {
+        const { data } = await request(pp, '/api/sync', { method: 'POST', body: JSON.stringify({ phase: 'pull', since: p.lastRemote || 0, page, now }), timeout: 180000 });
+        now = data.now || now || Date.now();
+        set({ progress: { label: data.pages > 1 ? `Réception ${page + 1}/${data.pages}` : 'Réception' } });
+        const r = await syncApply(shiftTimes(data.changes || {}, -skew));
+        got = { added: got.added + r.added, updated: got.updated + r.updated, deleted: got.deleted + r.deleted };
+        page = data.next ?? null;
+      }
+    } else {
+      // Logiciel du PC plus ancien : tout en un seul échange
+      const big = (changes.media?.length || 0) > 0 || (p.lastRemote || 0) === 0;
+      const { data } = await request(pp, '/api/sync', { method: 'POST', body: JSON.stringify({ since: p.lastRemote || 0, changes }), timeout: big ? 240000 : 90000 });
+      got = await syncApply(data.changes || {});
+      now = data.now;
+    }
+    const next = { ...load(), via: base, lastRemote: now || Date.now(), lastLocal: started, lastAt: Date.now(), skew };
     save(next);
     const result = { sent, received: got.added + got.updated, deleted: got.deleted, newCourses: got.added, at: next.lastAt };
-    set({ busy: false, error: '', last: result });
+    set({ busy: false, error: '', last: result, progress: null });
+    afterSync.forEach((f) => { try { f(result); } catch { /* */ } });
     return result;
-  })().catch((e) => { set({ busy: false, error: e.message }); throw e; }).finally(() => { running = null; });
+  })().catch((e) => { set({ busy: false, error: e.message, progress: null }); throw e; }).finally(() => { running = null; });
   return running;
 }
+
+/** Actions à lancer après chaque synchronisation réussie (ex. télécharger les nouveaux podcasts). */
+const afterSync = new Set();
+export const onAfterSync = (f) => { afterSync.add(f); return () => afterSync.delete(f); };
 
 let soon = 0;
 /** Synchronise un peu plus tard (après une révision, un ajout…), sans message en cas d'échec. */

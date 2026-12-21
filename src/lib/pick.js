@@ -24,6 +24,7 @@ export function pickQuestions(all, n, mode = 'mix') {
 /** Cartes dues : d'abord les plus en retard, les nouvelles ensuite (limitées). */
 export function dueCards(cards, { newLimit = 20 } = {}) {
   const now = Date.now();
+  cards = cards.filter((c) => !c.suspended); // cartes mises de côté depuis le téléphone
   const due = cards.filter((c) => c.srs?.reps > 0 && isDue(c, now)).sort((a, b) => a.srs.due - b.srs.due);
   const fresh = cards.filter((c) => !c.srs || c.srs.reps === 0).slice(0, newLimit);
   return [...due, ...shuffle(fresh)];
@@ -32,7 +33,7 @@ export function dueCards(cards, { newLimit = 20 } = {}) {
 /** Cartes difficiles : souvent ratées ou jugées difficiles (facilité basse). */
 export function weakCards(cards, n = 30) {
   return cards
-    .filter((c) => c.srs && c.srs.reps + c.srs.lapses > 0 && (c.srs.lapses >= 1 || c.srs.ease < 2.2))
+    .filter((c) => !c.suspended && c.srs && c.srs.reps + c.srs.lapses > 0 && (c.srs.lapses >= 1 || c.srs.ease < 2.2))
     .sort((a, b) => b.srs.lapses - a.srs.lapses || a.srs.ease - b.srs.ease)
     .slice(0, n);
 }

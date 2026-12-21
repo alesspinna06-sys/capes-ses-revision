@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from '../../src/components/Icon.jsx';
-import { getCards, useDb } from '../../src/lib/db.js';
+import { getCards, getCourse, useDb } from '../../src/lib/db.js';
 import { dueCards } from '../../src/lib/pick.js';
 import { setJobNotifier } from '../../src/lib/jobs.js';
 import { setTaskNotifier } from '../../src/lib/tasks.js';
@@ -23,6 +23,8 @@ import Pair from './screens/Pair.jsx';
 import Podcasts, { PodcastNew } from './screens/Podcasts.jsx';
 import Syntheses from './screens/Syntheses.jsx';
 import Stats from './screens/Stats.jsx';
+import Search from './screens/Search.jsx';
+import { measureOnce, startAutoPodcasts, startWidget, weeklyBackup } from './device.js';
 
 const TABS = [
   { id: 'home', label: 'Accueil', icon: 'home' },
@@ -31,11 +33,11 @@ const TABS = [
   { id: 'review', label: 'Réviser', icon: 'layers' },
   { id: 'more', label: 'Plus', icon: 'settings' },
 ];
-const SCREENS_WITHOUT_TABS = new Set(['course', 'flash', 'quiz', 'pair', 'podcasts', 'settings', 'stats', 'add', 'podcastNew']);
+const SCREENS_WITHOUT_TABS = new Set(['course', 'flash', 'quiz', 'pair', 'podcasts', 'settings', 'stats', 'add', 'podcastNew', 'search']);
 
 export default function App() {
   const toast = useToast();
-  const { settings } = useSettings();
+  const { settings, update } = useSettings();
   const [tab, setTab] = useState(() => { try { return sessionStorage.getItem('m-tab') || 'home'; } catch { return 'home'; } });
   const [pairLink, setPairLink] = useState(null);
   const stacks = useRef({});
@@ -45,6 +47,18 @@ export default function App() {
 
   useEffect(() => { try { sessionStorage.setItem('m-tab', tab); } catch { /* */ } }, [tab]);
   useEffect(() => { setJobNotifier(toast); setTaskNotifier(toast); }, [toast]);
+
+  // Widget d'accueil, podcasts du PC, sauvegarde de la semaine, et verre allégé si le téléphone peine
+  useEffect(() => {
+    const off1 = startWidget(); const off2 = startAutoPodcasts();
+    const t1 = setTimeout(() => weeklyBackup().catch(() => {}), 20000);
+    const t2 = setTimeout(() => measureOnce().then((slow) => {
+      if (!slow || settings.liteMode) return;
+      update({ liteMode: true });
+      toast({ text: "Effet verre allégé pour rester fluide (réglable dans Plus › Réglages)." });
+    }), 6000);
+    return () => { off1(); off2(); clearTimeout(t1); clearTimeout(t2); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Barre d'état Android assortie au thème
   useEffect(() => {
@@ -69,6 +83,13 @@ export default function App() {
 
   // Lien capesses://pair (appareil photo du téléphone) : ouvre l'association
   useEffect(() => onDeepLink((url) => {
+    const o = /^capesses:\/\/open\/(\w+)(?:\?(.*))?$/i.exec(url); // widget et rappel
+    if (o) {
+      const cid = new URLSearchParams(o[2] || '').get('id');
+      if (o[1] === 'course' && cid) getCourse(cid).then((c) => { if (!c) return; setTab('courses'); setTimeout(() => { const s = stacks.current.courses; s?.popToRoot?.(); setTimeout(() => s?.push?.('course', { id: c.id, title: c.title }), 60); }, 60); });
+      else { const t = o[1] === 'review' ? 'review' : 'home'; stacks.current[t]?.popToRoot?.(); setTab(t); }
+      return;
+    }
     if (!parsePair(url)) return;
     setTab('more');
     setPairLink(url);
@@ -109,12 +130,13 @@ export default function App() {
       case 'syntheses': return <Syntheses />;
       case 'stats': return <Stats />;
       case 'more': return <More />;
-      case 'course': return <Course id={p.id} tab={p.tab} />;
+      case 'course': return <Course id={p.id} tab={p.tab} find={p.find} card={p.card} />;
       case 'flash': return <Flash cardIds={p.cardIds} />;
       case 'quiz': return <Quiz courseId={p.courseId} n={p.n} mode={p.mode} title={p.title} />;
       case 'pair': return <Pair link={p.link} />;
       case 'podcasts': return <Podcasts play={p.play} />;
       case 'podcastNew': return <PodcastNew courseId={p.courseId} />;
+      case 'search': return <Search q={p.q} />;
       case 'settings': return <Settings />;
       default: return null;
     }

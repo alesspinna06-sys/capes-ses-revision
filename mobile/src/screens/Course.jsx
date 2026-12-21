@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import Icon from '../../../src/components/Icon.jsx';
-import { getCourse, getCards, getQuestions, setAcquired, updateCourse, useDb } from '../../../src/lib/db.js';
+import { getCourse, getCards, getQuestions, setAcquired, uid, updateCourse, useDb } from '../../../src/lib/db.js';
 import { headings } from '../../../src/lib/markdown.js';
 import { courseHtml } from '../../../src/lib/phoneLibrary.js';
 import { sheetClass } from '../../../src/lib/courseStyle.js';
@@ -15,6 +15,8 @@ import { Page, useNav } from '../nav.jsx';
 import { Sheet, Group, Row, Bar, useToast, plural } from '../ui.jsx';
 import { syncNow, syncSoon, useSync } from '../sync.js';
 import { TermSheet } from '../term.jsx';
+import { AskSheet } from '../ask.jsx';
+import { CardSheet } from '../cardedit.jsx';
 import { canMake } from '../phonePodcast.js';
 import { findRanges, paint, scrollToRange, flash } from '../find.js';
 
@@ -35,7 +37,8 @@ function Tabs({ value, onChange, options }) {
     const el = ref.current?.querySelector('[aria-selected="true"]');
     if (!el) return;
     setPill({ x: el.offsetLeft, w: el.offsetWidth });
-    el.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+    // Défilement horizontal seulement : la page ne doit pas remonter
+    ref.current.scrollTo({ left: el.offsetLeft - (ref.current.clientWidth - el.offsetWidth) / 2, behavior: 'smooth' });
   }, [value, options.length]);
   return (
     <div className="ctabs" ref={ref} role="tablist">
@@ -49,7 +52,7 @@ function Tabs({ value, onChange, options }) {
   );
 }
 
-export default function Course({ id, tab: tab0 = 'cours' }) {
+export default function Course({ id, tab: tab0 = 'cours', find: find0, card: card0 }) {
   const nav = useNav();
   const toast = useToast();
   const { settings } = useSettings();
@@ -67,7 +70,12 @@ export default function Course({ id, tab: tab0 = 'cours' }) {
   const [sel, setSel] = useState(null);           // mot sélectionné : { text, ctx }
   const [find, setFind] = useState(null);         // { q, i, n }
   const [gq, setGq] = useState('');
-  const [openCard, setOpenCard] = useState(null);
+  const [openCard, setOpenCard] = useState(card0 || null);
+  const [editCard, setEditCard] = useState(null);
+  const [ask, setAsk] = useState(null);           // question à Gemini : { quote?, paragraph?, heading? }
+  const [mark, setMark] = useState(null);         // marque-page : { quote, blockText, heading, color, note, id? }
+  const lastY = useRef(0);
+  const scrolls = useRef({});                     // position de lecture de chaque onglet
   const scrollRef = useRef(null);
   const proseRef = useRef(null);
   const barRef = useRef(null);
@@ -103,6 +111,7 @@ export default function Course({ id, tab: tab0 = 'cours' }) {
   useEffect(() => {
     if (restored.current || tab !== 'cours' || !html || !scrollRef.current) return;
     restored.current = true;
+    if (find0) return; // ouvert depuis la recherche : on va au passage trouvé
     const pos = getReadPos(id);
     if (pos?.ratio > 0.02 && pos.ratio < 0.97) {
       requestAnimationFrame(() => {
@@ -113,7 +122,16 @@ export default function Course({ id, tab: tab0 = 'cours' }) {
     }
   }, [html, tab, id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Sélection d'un mot dans le texte → bouton « Définir »
+  // Ouvert depuis la recherche globale : va directement au passage
+  const found0 = useRef(false);
+  useEffect(() => {
+    if (!find0 || found0.current || !html) return;
+    found0.current = true;
+    setTimeout(() => runFind(find0, 0), 520); // après l'arrivée de l'écran
+  }, [html]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (card0 && cards.length) setTimeout(() => scrollRef.current?.querySelector('.card-item.open')?.scrollIntoView({ block: 'center' }), 480); }, [cards.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sélection dans le texte → « Définir » (mot), « Demander », « Marquer » (mot ou passage)
   useEffect(() => {
     if (!reading) return undefined;
     let t = 0;
@@ -123,8 +141,8 @@ export default function Course({ id, tab: tab0 = 'cours' }) {
         const s = window.getSelection();
         const text = s && !s.isCollapsed ? s.toString().replace(/\s+/g, ' ').trim() : '';
         const node = s?.anchorNode;
-        if (!text || text.length < 2 || text.length > 60 || !proseRef.current?.contains(node)) { setSel(null); return; }
-        setSel({ text: text.replace(/^[«"'(\s]+|[»"'),.;:!?\s]+$/g, ''), ctx: ctxOf(node) });
+        if (!text || text.length < 2 || text.length > 600 || !proseRef.current?.contains(node)) { setSel(null); return; }
+        setSel({ text: text.length > 60 ? text : text.replace(/^[«"'(\s]+|[»"'),.;:!?\s]+$/g, ''), ctx: ctxOf(node) });
       }, 250);
     };
     document.addEventListener('selectionchange', onSel);
@@ -134,9 +152,9 @@ export default function Course({ id, tab: tab0 = 'cours' }) {
   const ctxOf = (node) => {
     const el = node?.nodeType === 1 ? node : node?.parentElement;
     const block = el?.closest?.(BLOCKS);
-    let heading = '';
-    proseRef.current?.querySelectorAll('h2, h3').forEach((h) => { if (block && (h.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING)) heading = h.textContent; });
-    return { paragraph: block?.textContent || '', heading };
+    let heading = ''; let headingId = '';
+    proseRef.current?.querySelectorAll('h2, h3, h4').forEach((h) => { if (block && (h === block || (h.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING))) { if (h.tagName !== 'H4') heading = h.textContent; headingId = h.id; } });
+    return { paragraph: block?.textContent || '', heading, headingId };
   };
 
   // Toucher un mot surligné → sa définition
@@ -147,9 +165,44 @@ export default function Course({ id, tab: tab0 = 'cours' }) {
     setTerm({ term: m.dataset.t || m.textContent, ctx: ctxOf(m) });
   };
 
+  /** Partie en cours de lecture (dernier titre passé en haut de l'écran). */
+  const readingNow = () => {
+    let heading = '';
+    scrollRef.current?.querySelectorAll('.prose h2, .prose h3').forEach((h) => { if (h.getBoundingClientRect().top < 220) heading = h.textContent; });
+    return { heading };
+  };
+  /** Changer la taille du texte sans perdre la ligne qu'on lisait. */
+  const zoom = (delta) => {
+    const el = scrollRef.current;
+    const top = 130;
+    const at = el && [...el.querySelectorAll('.prose p, .prose li, .prose h2, .prose h3')].find((n) => n.getBoundingClientRect().bottom > top);
+    const before = at?.getBoundingClientRect().top;
+    setScale((s) => Math.min(1.6, Math.max(0.8, +(s + delta).toFixed(2))));
+    if (at) requestAnimationFrame(() => requestAnimationFrame(() => { el.scrollTop += at.getBoundingClientRect().top - before; }));
+  };
+  /** Changer d'onglet en gardant la position de lecture de chacun. */
+  const goTabC = (v) => {
+    if (v === tab) { scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    clearTimeout(saveT.current);
+    scrolls.current[tab] = scrollRef.current?.scrollTop || 0;
+    setTab(v); setSel(null);
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (scrollRef.current) scrollRef.current.scrollTop = scrolls.current[v] || 0; }));
+  };
+  const saveMark = async (remove) => {
+    const m = mark; setMark(null);
+    const fresh = await getCourse(id);
+    const rest = (fresh?.marks || []).filter((x) => x.id !== m.id);
+    await updateCourse(id, { marks: remove ? rest : [...rest, { id: m.id || uid(), color: m.color, note: (m.note || '').trim(), quote: m.quote, blockText: m.blockText, heading: m.heading, createdAt: m.createdAt || Date.now() }] });
+    toast({ type: 'success', text: remove ? 'Marque-page retiré.' : 'Marque-page posé : il apparaîtra aussi sur le PC.' });
+    syncSoon();
+  };
+
   const onScroll = (el) => {
     const r = Math.min(1, el.scrollTop / Math.max(1, el.scrollHeight - el.clientHeight));
     barRef.current?.style.setProperty('--rp', r.toFixed(3));
+    // Onglets : rangés quand on lit vers le bas, de retour dès qu'on remonte un peu
+    const dy = el.scrollTop - lastY.current;
+    if (Math.abs(dy) > 6 || el.scrollTop < 80) { el.classList.toggle('reading-down', dy > 0 && el.scrollTop > 160); lastY.current = el.scrollTop; }
     if (tab !== 'cours') return;
     clearTimeout(saveT.current);
     saveT.current = setTimeout(() => {
@@ -168,7 +221,7 @@ export default function Course({ id, tab: tab0 = 'cours' }) {
   };
   const showInCourse = (quote) => {
     setToc(false);
-    if (tab !== 'cours') setTab('cours');
+    if (tab !== 'cours') goTabC('cours');
     setTimeout(() => { if (!flash(scrollRef.current, proseRef.current, quote)) toast({ text: 'Passage introuvable dans le cours.' }); }, tab !== 'cours' ? 420 : 260);
   };
 
@@ -254,7 +307,7 @@ export default function Course({ id, tab: tab0 = 'cours' }) {
         <span>≈ {Math.max(1, Math.round(words(course.summary) / 200))} min de lecture</span>
         {course.acquired && <span className="pill ok">✓ Acquis</span>}
       </div>
-      <Tabs value={tab} onChange={(v) => { setTab(v); setSel(null); scrollRef.current?.scrollTo({ top: 0 }); }} options={opts} />
+      <Tabs value={tab} onChange={goTabC} options={opts} />
 
       {reading && (
         <div className="reader" style={{ '--read-scale': scale }}>
@@ -290,18 +343,21 @@ export default function Course({ id, tab: tab0 = 'cours' }) {
             <div><b>{counts.mastered}</b><span>maîtrisées</span></div>
           </div>
           <div className="btn-row" style={{ marginBottom: 6 }}>
-            <button className="mbtn" disabled={!cards.length} onClick={() => nav.push('flash', { title: 'Flashcards', cardIds: (due.length ? due : cards).map((c) => c.id) })}>
+            <button className="mbtn" disabled={!cards.length} onClick={() => nav.push('flash', { title: 'Flashcards', cardIds: (due.length ? due : cards.filter((c) => !c.suspended)).map((c) => c.id) })}>
               <Icon name="play" size={17} /> {due.length ? `Réviser ${plural(due.length, 'carte')}` : 'Tout revoir'}
             </button>
           </div>
           {!cards.length && <div className="empty"><div className="em">🃏</div>Pas encore de flashcards pour ce cours.</div>}
           {cards.length > 0 && <div className="group-title">Toutes les cartes · {cards.length}</div>}
           {cards.map((c) => (
-            <button key={c.id} className={`card-item ${openCard === c.id ? 'open' : ''}`} onClick={() => setOpenCard(openCard === c.id ? null : c.id)}>
-              <span className={`dot m-${mastery(c)}`} />
-              <span className="q">{c.front}</span>
-              {openCard === c.id && <span className="a selectable">{c.back}</span>}
-            </button>
+            <div key={c.id} className={c.suspended ? 'card-off' : undefined}>
+              <button className={`card-item ${openCard === c.id ? 'open' : ''}`} aria-expanded={openCard === c.id} onClick={() => setOpenCard(openCard === c.id ? null : c.id)}>
+                <span className={`dot m-${mastery(c)}`} />
+                <span className="q">{c.front}{c.suspended && <span className="pill" style={{ marginLeft: 6 }}>de côté</span>}</span>
+                {openCard === c.id && <span className="a">{c.back}</span>}
+              </button>
+              {openCard === c.id && <button className="mbtn plain sm card-edit" onClick={() => setEditCard(c)}><Icon name="pen" size={15} /> Modifier</button>}
+            </div>
           ))}
         </div>
       )}
@@ -343,9 +399,11 @@ export default function Course({ id, tab: tab0 = 'cours' }) {
       {/* Mot sélectionné → l'ajouter au glossaire */}
       {reading && sel && !term && (
         <div className="sel-fab glass">
-          <button onClick={() => { setTerm({ term: sel.text, ctx: sel.ctx }); window.getSelection()?.removeAllRanges(); setSel(null); }}>
-            <Icon name="bookmark" size={17} /> Définir « {sel.text.length > 24 ? `${sel.text.slice(0, 24)}…` : sel.text} »
-          </button>
+          {sel.text.length <= 60 && <button onClick={() => { setTerm({ term: sel.text, ctx: sel.ctx }); window.getSelection()?.removeAllRanges(); setSel(null); }}>
+            <Icon name="book" size={17} /> Définir
+          </button>}
+          <button className="alt" onClick={() => { setAsk({ quote: sel.text, paragraph: sel.ctx.paragraph, heading: sel.ctx.heading }); window.getSelection()?.removeAllRanges(); setSel(null); }}><Icon name="sparkles" size={17} /> Demander</button>
+          {tab === 'cours' && <button className="alt" onClick={() => { setMark({ quote: sel.text.slice(0, 300), blockText: sel.ctx.paragraph.replace(/\s+/g, ' ').trim().slice(0, 80), heading: sel.ctx.headingId || '', color: 'yellow', note: '' }); window.getSelection()?.removeAllRanges(); setSel(null); }}><Icon name="bookmark" size={17} /> Marquer</button>}
         </div>
       )}
 
@@ -353,8 +411,9 @@ export default function Course({ id, tab: tab0 = 'cours' }) {
         <div className="reader-tools glass">
           <button onClick={() => setFind({ q: '', i: 0, n: 0 })} aria-label="Chercher dans le texte"><Icon name="search" size={19} /></button>
           {(toc0.length > 1 || marks.length > 0) && <button onClick={() => setToc(true)} aria-label="Sommaire"><Icon name="list" size={20} /></button>}
-          <button onClick={() => setScale((s) => Math.max(0.8, +(s - 0.1).toFixed(2)))} aria-label="Texte plus petit">A−</button>
-          <button onClick={() => setScale((s) => Math.min(1.6, +(s + 0.1).toFixed(2)))} aria-label="Texte plus grand">A+</button>
+          <button onClick={() => setAsk(readingNow())} aria-label="Poser une question à Gemini"><Icon name="sparkles" size={19} /></button>
+          <button onClick={() => zoom(-0.1)} aria-label="Texte plus petit">A−</button>
+          <button onClick={() => zoom(0.1)} aria-label="Texte plus grand">A+</button>
         </div>
       )}
 
@@ -364,15 +423,33 @@ export default function Course({ id, tab: tab0 = 'cours' }) {
           <>
             <div className="group-title" style={{ margin: '18px 4px 6px' }}>Marque-pages · {marks.length}</div>
             {marks.map((m) => (
-              <button key={m.id} className="toc-item mk" onClick={() => showInCourse(m.quote)}>
-                <i style={{ background: MARK_HEX[m.color] || MARK_HEX.yellow }} />
-                <span><span className="mk-q">« {m.quote.slice(0, 90)}{m.quote.length > 90 ? '…' : ''} »</span>{m.note && <span className="mk-n">{m.note}</span>}</span>
-              </button>
+              <div key={m.id} className="mk-line">
+                <button className="toc-item mk" onClick={() => showInCourse(m.quote)}>
+                  <i style={{ background: MARK_HEX[m.color] || MARK_HEX.yellow }} />
+                  <span><span className="mk-q">« {m.quote.slice(0, 90)}{m.quote.length > 90 ? '…' : ''} »</span>{m.note && <span className="mk-n">{m.note}</span>}</span>
+                </button>
+                <button className="nav-btn" onClick={() => { setToc(false); setMark({ ...m }); }} aria-label="Modifier le marque-page"><Icon name="pen" size={17} /></button>
+              </div>
             ))}
           </>
         )}
       </Sheet>
 
+      <Sheet open={!!mark} onClose={() => setMark(null)} title="Marque-page">
+        {mark && (
+          <>
+            <div className="ask-focus">« {mark.quote.slice(0, 180)}{mark.quote.length > 180 ? '…' : ''} »</div>
+            <div className="mk-colors">{Object.entries(MARK_HEX).map(([k, hex]) => <button key={k} className={mark.color === k ? 'on' : ''} style={{ background: hex }} onClick={() => setMark((m) => ({ ...m, color: k }))} aria-label={k} />)}</div>
+            <textarea className="field" style={{ minHeight: 70 }} value={mark.note || ''} onChange={(e) => setMark((m) => ({ ...m, note: e.target.value }))} placeholder="Une note (facultatif)" />
+            <div className="btn-row" style={{ marginTop: 12 }}>
+              <button className="mbtn" onClick={() => saveMark(false)}><Icon name="check" size={17} /> Enregistrer</button>
+              {mark.id && <button className="mbtn danger" onClick={() => saveMark(true)}><Icon name="trash" size={17} /> Retirer</button>}
+            </div>
+          </>
+        )}
+      </Sheet>
+      <AskSheet course={course} focus={ask} open={!!ask} onClose={() => setAsk(null)} onSettings={() => nav.push('settings', { title: 'Réglages' })} />
+      <CardSheet card={editCard} open={!!editCard} onClose={() => setEditCard(null)} />
       <TermSheet course={course} open={!!term} term={term?.term} ctx={term?.ctx} onClose={() => setTerm(null)} onGlossary={() => { setTab('glossaire'); setGq(''); }} />
     </Page>
   );

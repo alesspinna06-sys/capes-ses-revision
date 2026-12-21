@@ -99,7 +99,7 @@ function handler(req, res) {
   }
   if (req.method !== 'GET') { res.writeHead(405); return res.end(); }
   const t = encodeURIComponent(cfg.token);
-  if (url.pathname === '/api/ping') return json(res, 200, { app: 'capes-ses', name: cfg.appName, host: os.hostname(), at: Date.now() });
+  if (url.pathname === '/api/ping') return json(res, 200, { app: 'capes-ses', name: cfg.appName, host: os.hostname(), at: Date.now(), sync: 2 });
   if (url.pathname === '/') {
     const nonce = crypto.randomBytes(12).toString('base64');
     res.writeHead(200, {

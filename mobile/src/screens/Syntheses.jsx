@@ -4,7 +4,7 @@ import { getCourses, getFolders, useDb } from '../../../src/lib/db.js';
 import { Page, useNav } from '../nav.jsx';
 import { Group, Row } from '../ui.jsx';
 
-const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+import { norm, groupCourses } from '../util.js';
 const words = (s) => (String(s || '').match(/\S+/g) || []).length;
 
 /** Toutes les synthèses, rangées comme sur le PC : par dossier, sinon par catégorie. */
@@ -14,16 +14,7 @@ export default function Syntheses() {
   const folders = useDb(getFolders, []) || [];
   const [q, setQ] = useState('');
   const groups = useMemo(() => {
-    const fById = new Map(folders.map((f) => [f.id, f]));
-    const map = new Map();
-    for (const c of courses) {
-      if (!c.synthesis || (q && !norm(`${c.title} ${c.subject} ${c.synthesis}`).includes(norm(q)))) continue;
-      const f = c.folderId && fById.get(c.folderId);
-      const key = f ? `f:${f.id}` : `s:${c.subject || ''}`;
-      if (!map.has(key)) map.set(key, { key, name: f ? f.name : c.subject || 'Sans dossier', color: f?.color, items: [] });
-      map.get(key).items.push(c);
-    }
-    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+    return groupCourses(courses.filter((c) => c.synthesis && (!q || norm(`${c.title} ${c.subject} ${c.synthesis}`).includes(norm(q)))), folders);
   }, [courses, folders, q]);
   const n = courses.filter((c) => c.synthesis).length;
 

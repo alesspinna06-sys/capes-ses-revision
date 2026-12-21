@@ -8,7 +8,21 @@ on:
 permissions:
   contents: write
 jobs:
+  # Essais de l'app Android (synchronisation, lecture, podcasts…) : rien n'est publié s'ils échouent.
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npm install --no-save --no-audit --no-fund playwright@1.49.1
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:mobile
+
   windows:
+    needs: tests
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5

@@ -46,6 +46,10 @@ public class PodcastPlayerService extends Service {
     static long pendingStartMs;
     static float pendingRate = 1f;
     static int pendingColor = 0xFF4F46E5;
+    // Épisode suivant de la file d'écoute
+    static String nextUrl, nextTitle, nextArtist;
+    static Bitmap nextArt;
+    static long nextStartMs;
 
     private MediaPlayer mp;
     private MediaSession session;
@@ -88,6 +92,7 @@ public class PodcastPlayerService extends Service {
         Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
         if (open != null) session.setSessionActivity(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         session.setActive(true);
+        registerReceiver(noisy, new android.content.IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
     }
 
     @Override
@@ -124,7 +129,17 @@ public class PodcastPlayerService extends Service {
             updateMeta();
             resume();
         });
-        mp.setOnCompletionListener(p -> { ended = true; setState(PlaybackState.STATE_PAUSED); notifyNow(false); emit(null); abandonFocus(); });
+        mp.setOnCompletionListener(p -> {
+            ended = true;
+            if (nextUrl != null) { // file d'écoute : on enchaîne sans quitter le premier plan
+                emit(null);
+                pendingUrl = nextUrl; pendingTitle = nextTitle; pendingArtist = nextArtist; pendingArt = nextArt; pendingStartMs = nextStartMs; pendingRate = rate;
+                nextUrl = null; nextArt = null;
+                startNew();
+                return;
+            }
+            setState(PlaybackState.STATE_PAUSED); notifyNow(false); emit(null); abandonFocus();
+        });
         mp.setOnErrorListener((p, w, x) -> { fail("Lecture impossible : le podcast n'est pas joignable."); return true; });
         setState(PlaybackState.STATE_BUFFERING);
         notifyNow(true);
@@ -135,15 +150,42 @@ public class PodcastPlayerService extends Service {
     long position() { try { return mp != null && prepared ? mp.getCurrentPosition() : 0; } catch (Exception e) { return 0; } }
     long duration() { try { return mp != null && prepared ? mp.getDuration() : 0; } catch (Exception e) { return 0; } }
 
+    private boolean pausedByFocus = false;
+    /** Appel, GPS, autre app : pause, puis reprise toute seule si l'interruption était passagère. */
+    private void onFocus(int ch) {
+        if (ch == AudioManager.AUDIOFOCUS_GAIN) { if (pausedByFocus) { pausedByFocus = false; resume(); } return; }
+        if (ch == AudioManager.AUDIOFOCUS_LOSS) { pause(); return; }
+        if (ch == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT && isPlaying()) {
+            // On reste au premier plan : Android 12+ interdit d'y revenir depuis l'arrière-plan
+            pausedByFocus = true;
+            mp.pause();
+            setState(PlaybackState.STATE_PAUSED);
+            notifyNow(false);
+            emit(null);
+        }
+    }
+
+    /** Casque débranché ou Bluetooth coupé : pause (sinon le podcast continue sur le haut-parleur). */
+    private final android.content.BroadcastReceiver noisy = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { if (isPlaying()) pause(); }
+    };
+
+    /** Podcast suivant alors que le service tourne déjà (file d'écoute, écran éteint). */
+    void playPending() { ui.post(() -> { if (pendingUrl != null) startNew(); }); }
+
+    // Minuterie de sommeil : comptée ici, donc fiable écran éteint
+    private final Runnable sleep = this::pause;
+    void setSleep(long ms) { ui.removeCallbacks(sleep); if (ms > 0) ui.postDelayed(sleep, ms); }
+
     private boolean requestFocus() {
         if (Build.VERSION.SDK_INT >= 26) {
             focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                .setOnAudioFocusChangeListener(ch -> { if (ch == AudioManager.AUDIOFOCUS_LOSS || ch == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) pause(); })
+                .setOnAudioFocusChangeListener(this::onFocus)
                 .build();
             return am.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
         }
-        return am.requestAudioFocus(ch -> { if (ch < 0) pause(); }, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        return am.requestAudioFocus(this::onFocus, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
     }
     private void abandonFocus() { if (Build.VERSION.SDK_INT >= 26 && focus != null) am.abandonAudioFocusRequest(focus); }
 
@@ -158,6 +200,7 @@ public class PodcastPlayerService extends Service {
         ui.removeCallbacks(tick); ui.post(tick);
     }
     void pause() {
+        pausedByFocus = false;
         if (mp == null || !prepared) return;
         if (mp.isPlaying()) mp.pause();
         setState(PlaybackState.STATE_PAUSED);
@@ -243,10 +286,12 @@ public class PodcastPlayerService extends Service {
         nb.setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
         Notification n = nb.build();
         if (playing) {
-            if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-            else startForeground(NOTIF_ID, n);
+            try {
+                if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                else startForeground(NOTIF_ID, n);
+            } catch (Exception refused) { ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(NOTIF_ID, n); }
         } else {
-            if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_DETACH); else stopForeground(false);
+            if (!pausedByFocus) { if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_DETACH); else stopForeground(false); }
             ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(NOTIF_ID, n);
         }
     }
@@ -262,6 +307,8 @@ public class PodcastPlayerService extends Service {
 
     @Override
     public void onDestroy() {
+        try { unregisterReceiver(noisy); } catch (Exception ignored) { }
+        ui.removeCallbacks(sleep);
         releasePlayer();
         abandonFocus();
         if (session != null) session.release();

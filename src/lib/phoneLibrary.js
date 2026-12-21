@@ -1,7 +1,7 @@
 // Réponses aux demandes du téléphone (Réglages › Téléphone) : liste des cours et contenu d'un cours.
 // Le HTML vient de renderMarkdown (texte échappé) ; les schémas sont des images (SVG nettoyé ou photo).
 import { api } from './bridge.js';
-import { getCourses, getCourse, getFolders, getMedia, updateCourse, syncApply, syncSnapshot } from './db.js';
+import { getCourses, getCourse, getFolders, getMedia, updateCourse, syncApply, syncSnapshot, syncSnapshotPage } from './db.js';
 import { ocrImages, ocrPdf } from './ai.js';
 import { enqueue } from './jobs.js';
 import { renderMarkdown } from './markdown.js';
@@ -34,7 +34,7 @@ export function courseHtml(md = '', diagrams = []) {
 
 const podcastInfo = (c) => (c.podcast ? { title: c.podcast.title || c.title, seconds: c.podcast.seconds || 0, at: c.podcast.at || 0 } : null);
 
-async function answer(type, payload) {
+export async function answer(type, payload) {
   if (type === 'list') {
     const [courses, folders] = await Promise.all([getCourses(), getFolders()]);
     return {
@@ -58,8 +58,23 @@ async function answer(type, payload) {
       podcast: podcastInfo(c),
     };
   }
+  if (type === 'sync' && payload?.phase === 'push') {
+    // App Android (1.13+) : ses changements arrivent par paquets, déjà remis à l'heure du PC ;
+    // un cours modifié des deux côtés depuis la dernière synchronisation est fusionné.
+    const p = payload;
+    const applied = await syncApply(p.changes || {}, { since: Math.max(0, Number(p.since) || 0) });
+    const asked = (p.changes?.courses || []).map((c) => c && c.id).filter(Boolean);
+    writeForPhone(asked).catch((e) => console.warn('Cours du téléphone :', e));
+    return { ok: true, applied };
+  }
+  if (type === 'sync' && payload?.phase === 'pull') {
+    const p = payload;
+    const now = Number(p.now) || Date.now();
+    const r = await syncSnapshotPage(Math.max(0, Number(p.since) || 0), Math.max(0, Number(p.page) || 0));
+    return { now, ...r };
+  }
   if (type === 'sync') {
-    // App Android : on applique ses changements, puis on renvoie ceux du PC depuis sa dernière synchronisation
+    // Ancienne app Android (≤ 1.12) : tout en un seul échange
     const p = payload || {};
     const now = Date.now();
     const applied = await syncApply(p.changes || {});

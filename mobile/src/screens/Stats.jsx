@@ -19,6 +19,18 @@ export default function Stats() {
     for (let i = 13; i >= 0; i--) { const d = new Date(); d.setDate(d.getDate() - i); out.push({ on: act.has(dayKey(d)), label: d.toLocaleDateString('fr-FR', { weekday: 'narrow' }), today: i === 0 }); }
     return out;
   }, []);
+  // Révisions qui arrivent : cartes déjà vues, d'après leur prochaine date
+  const coming = useMemo(() => {
+    const out = [];
+    for (let i = 0; i < 7; i++) { const d = new Date(); d.setDate(d.getDate() + i); out.push({ key: dayKey(d), label: i === 0 ? 'auj.' : d.toLocaleDateString('fr-FR', { weekday: 'short' }).replace('.', ''), n: 0 }); }
+    for (const c of cards) {
+      if (c.suspended || !(c.srs?.reps > 0)) continue;
+      const k = c.srs.due <= Date.now() ? out[0].key : dayKey(new Date(c.srs.due));
+      const o = out.find((x) => x.key === k); if (o) o.n += 1;
+    }
+    return out;
+  }, [cards]);
+  const peak = Math.max(1, ...coming.map((x) => x.n));
   const m = cards.reduce((a, c) => { a[mastery(c)] += 1; return a; }, { new: 0, learning: 0, mastered: 0 });
   const total = cards.length || 1;
   const seen = questions.filter((q) => q.stats?.seen);
@@ -43,6 +55,12 @@ export default function Stats() {
         <div className="days">{days.map((d, i) => <span key={i} className={`${d.on ? 'on' : ''} ${d.today ? 'today' : ''}`} title={d.label}>{d.label}</span>)}</div>
         <div className="hint" style={{ margin: '8px 0 0' }}>Un jour est coché dès que tu révises sur ce téléphone.</div>
       </div>
+      {coming.some((x) => x.n) && (
+        <div className="card">
+          <b>Cartes à revoir cette semaine</b>
+          <div className="coming">{coming.map((x) => <div key={x.key}><b>{x.n || ''}</b><i style={{ height: `${Math.max(3, (x.n / peak) * 64)}px`, opacity: x.n ? 1 : 0.25 }} /><span>{x.label}</span></div>)}</div>
+        </div>
+      )}
       <div className="card">
         <b>Flashcards · {cards.length}</b>
         <div className="meter">

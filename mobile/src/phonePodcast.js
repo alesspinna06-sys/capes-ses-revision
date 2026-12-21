@@ -6,6 +6,8 @@ import { podcastScript } from '../../src/lib/ai-extra.js';
 import { speakable } from '../../src/components/ReadAloud.jsx';
 import { runTask } from '../../src/lib/tasks.js';
 import { podcastUrl } from './sync.js';
+import { estimateStarts, alignToSilences, toCues } from './align.js';
+import { azureCred } from './azure.js';
 
 export const PodcastAudio = registerPlugin('PodcastAudio');
 export const canMake = () => Capacitor.isNativePlatform() || !!window.__fakePodcastAudio;
@@ -69,16 +71,21 @@ export function makePhonePodcast(courseId, title, opts) {
       ctx.progress(0.02, opts.source === 'dialogue' ? 'Gemini écrit le dialogue…' : 'Préparation du texte…');
       const script = await linesFor(course, opts.source, opts.length);
       ctx.check();
-      const { maxLength } = await phoneVoices().catch(() => ({ maxLength: 3900 }));
+      const azure = opts.engine === 'azure' ? azureCred() : null;
+      if (opts.engine === 'azure' && !azure) throw new Error('Ajoute ta clé Azure dans Réglages › Voix Azure.');
+      const { maxLength } = azure ? { maxLength: 2600 } : await phoneVoices().catch(() => ({ maxLength: 3900 }));
       const parts = [];
       script.lines.forEach((l) => cut(l.text, Math.min(3500, maxLength - 100)).forEach((t) => parts.push({ ...l, text: t })));
       const files = [];
       for (let i = 0; i < parts.length; i++) {
         ctx.check();
-        ctx.progress(0.05 + 0.85 * (i / parts.length), `Voix du téléphone : ${i + 1} / ${parts.length}`);
+        ctx.progress(0.05 + 0.85 * (i / parts.length), `${azure ? 'Voix Azure' : 'Voix du téléphone'} : ${i + 1} / ${parts.length}`);
         const p = parts[i];
         const b = p.speaker === 'B';
-        const r = await audio().toFile({
+        const r = azure ? await audio().azureToFile({
+          key: azure.key, region: azure.region, text: p.text, name: `${courseId}-${i}`,
+          voice: b && opts.source === 'dialogue' ? opts.azureB || 'fr-FR-HenriNeural' : opts.azureA || 'fr-FR-DeniseNeural',
+        }) : await audio().toFile({
           text: p.text, name: `${courseId}-${i}`,
           voice: b ? opts.voiceB || opts.voiceA || '' : opts.voiceA || '',
           rate: opts.rate || 1, pitch: b && (!opts.voiceB || opts.voiceB === opts.voiceA) ? 0.86 : 1,
@@ -97,7 +104,7 @@ export function makePhonePodcast(courseId, title, opts) {
       for (let k = 0; k + 1 < m.length; k += 2) { const pt = parts[m[k]]; if (pt) cues.push({ t: m[k + 1], s: pt.speaker, x: pt.text }); }
       setEntry(courseId, {
         cues, courseId, title: script.title, at: Date.now(), seconds: res.seconds || 0, bytes: res.bytes || 0,
-        path: res.path, uri: res.uri, mime: res.mime || 'audio/x-wav', kind: 'phone', source: opts.source,
+        path: res.path, uri: res.uri, mime: res.mime || 'audio/x-wav', kind: 'phone', source: opts.source, engine: azure ? 'azure' : 'phone',
       });
       return 'prêt, aussi dans Musique › CAPES SES';
     },
@@ -120,9 +127,43 @@ export function downloadPcPodcast(course) {
         const res = await audio().download({ url, fileName: title.slice(0, 80), title });
         setEntry(`pc:${course.id}`, { lines: course.podcast.lines || null, marks: course.podcast.marks || null, courseId: course.id, title, at: Date.now(), seconds: course.podcast.seconds || 0, bytes: res.bytes || 0, path: res.path, uri: res.uri, mime: res.mime || 'audio/mpeg', kind: 'pc', pcAt: course.podcast.at || 0 });
       } finally { h?.remove?.(); }
+      ctx.progress(null, 'Calage des sous-titres…');
+      await refineCues(`pc:${course.id}`).catch(() => {});
       return 'téléchargé, aussi dans Musique › CAPES SES';
     },
   });
+}
+
+/**
+ * Sous-titres exacts pour un podcast du PC téléchargé : le téléphone repère les silences du fichier
+ * et y recale le début de chaque réplique. Renvoie le nombre de répliques recalées.
+ */
+export async function refineCues(key) {
+  const e = phonePodcasts()[key];
+  const lines = (e?.lines || []).filter((l) => l?.text);
+  if (!e?.path || lines.length < 2) return 0;
+  const r = await audio().analyze({ path: e.path });
+  const duration = r.duration || e.seconds;
+  const est = estimateStarts(lines, duration, e.marks);
+  const starts = alignToSilences(est, r.silences || [], duration);
+  const cur = phonePodcasts()[key];
+  if (!cur || cur.path !== e.path) return 0;
+  setEntry(key, { ...cur, cues: toCues(lines, starts), seconds: duration || cur.seconds, aligned: Date.now() });
+  return lines.length;
+}
+
+/** Recale en arrière-plan les podcasts du PC déjà téléchargés sans sous-titres calés (une fois). */
+let refining = false;
+export async function refineAllCues() {
+  if (refining || !canMake()) return;
+  refining = true;
+  try {
+    for (const [k, e] of Object.entries(phonePodcasts())) {
+      if (e.kind === 'pc' && !e.aligned && e.lines?.length) {
+        try { await refineCues(k); } catch { setEntry(k, { ...phonePodcasts()[k], aligned: -1 }); }
+      }
+    }
+  } finally { refining = false; }
 }
 
 export async function openInPlayer(e) { await audio().open({ uri: e.uri, mime: e.mime }); }

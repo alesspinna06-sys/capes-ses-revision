@@ -2,6 +2,7 @@
 import { openDB } from './idb-lite.js';
 import { useEffect, useState } from 'react';
 import { emitStudy } from './studyEvents.js';
+import { normTerm, highlightTerm } from './terms.js';
 
 const dbp = openDB('capes-ses', 5, {
   upgrade(db, oldVersion) {
@@ -462,8 +463,58 @@ export async function syncSnapshot(since = 0) {
   return out;
 }
 
-/** Applique les changements reçus de l'autre appareil. Renvoie le nombre d'éléments ajoutés, mis à jour et supprimés. */
-export async function syncApply(data = {}) {
+/** Décale les dates de modification d'un lot (horloges différentes entre le PC et le téléphone). */
+export function shiftTimes(data = {}, delta = 0) {
+  if (!delta) return data;
+  const sh = (v) => (v ? v + delta : v);
+  const out = { ...data };
+  for (const s of [...SYNC_STORES, 'media']) {
+    if (!Array.isArray(data[s])) continue;
+    out[s] = data[s].map((r) => {
+      if (!r) return r;
+      const x = { ...r, updatedAt: sh(r.updatedAt), createdAt: sh(r.createdAt) };
+      if (r.srs?.last) x.srs = { ...r.srs, last: r.srs.last + delta };
+      if (r.stats?.last) x.stats = { ...r.stats, last: r.stats.last + delta };
+      return x;
+    });
+  }
+  if (Array.isArray(data.tombstones)) out.tombstones = data.tombstones.map((t) => (t ? { ...t, at: t.at + delta } : t));
+  return out;
+}
+
+const unionBy = (a = [], b = [], key) => {
+  const seen = new Set(a.map(key));
+  return [...a, ...b.filter((x) => x && !seen.has(key(x)))];
+};
+/**
+ * Un cours modifié des deux côtés depuis la dernière synchronisation : on part de la version la plus récente
+ * et on garde ce que l'autre a ajouté (mots du glossaire, marque-pages, repères, cours acquis, texte rédigé).
+ */
+export function mergeCourse(a, b) {
+  const [newer, older] = modTime(a) >= modTime(b) ? [a, b] : [b, a];
+  const m = { ...newer };
+  const nk = (t) => normTerm(t?.term || '');
+  m.keyTerms = unionBy(newer.keyTerms || [], (older.keyTerms || []).filter((t) => t?.manual), nk);
+  // Mot ajouté de l'autre côté : surligné aussi dans le texte gardé
+  for (const t of (older.keyTerms || []).filter((x) => x?.manual && !(newer.keyTerms || []).some((y) => nk(y) === nk(x)))) {
+    if (m.summary) m.summary = highlightTerm(m.summary, t.term);
+  }
+  m.marks = unionBy(newer.marks || [], older.marks || [], (x) => x?.id);
+  m.reperes = unionBy(newer.reperes || [], older.reperes || [], (x) => x?.id);
+  if (!m.summary && older.summary) { m.summary = older.summary; m.diagrams = older.diagrams; m.status = older.status; }
+  if (!m.synthesis && older.synthesis) { m.synthesis = older.synthesis; m.synthesisAt = older.synthesisAt; }
+  if ((older.acquiredAt || 0) > (newer.acquiredAt || 0)) { m.acquired = older.acquired; m.acquiredAt = older.acquiredAt; }
+  if ((older.podcast?.at || 0) > (newer.podcast?.at || 0)) m.podcast = older.podcast;
+  if (!m.marks.length) delete m.marks;
+  if (!m.reperes.length) delete m.reperes;
+  return m;
+}
+
+/**
+ * Applique les changements reçus de l'autre appareil. Renvoie le nombre d'éléments ajoutés, mis à jour et supprimés.
+ * `opts.since` (horloge de cet appareil) : un cours modifié ici depuis la dernière synchronisation ET reçu modifié est fusionné.
+ */
+export async function syncApply(data = {}, opts = {}) {
   const db = await dbp;
   const n = { added: 0, updated: 0, deleted: 0, newCourses: [] };
   const tombs = new Map((await db.getAll('tombstones')).map((t) => [t.id, t]));
@@ -477,7 +528,10 @@ export async function syncApply(data = {}) {
       if (t && t.at >= modTime(r)) continue; // supprimé ici après sa dernière modification là-bas
       const local = await tx.store.get(r.id);
       if (!local) { tx.store.put(r); n.added += 1; if (s === 'courses') n.newCourses.push(r.id); }
-      else if (modTime(r) > modTime(local)) { tx.store.put(r); n.updated += 1; }
+      else if (s === 'courses' && opts.since != null && modTime(local) > opts.since && modTime(local) !== modTime(r)) {
+        // Modifié des deux côtés : fusion, datée de maintenant pour repartir vers l'autre appareil
+        tx.store.put({ ...mergeCourse(local, r), updatedAt: Date.now() }); n.updated += 1; n.merged = (n.merged || 0) + 1;
+      } else if (modTime(r) > modTime(local)) { tx.store.put(r); n.updated += 1; }
     }
     await tx.done;
   }
@@ -499,4 +553,31 @@ export async function syncApply(data = {}) {
   }
   emit();
   return n;
+}
+
+/**
+ * Changements depuis `since`, découpés en paquets d'environ `budget` caractères (images comprises),
+ * pour que la première synchronisation d'une grosse bibliothèque ne passe pas en un seul bloc.
+ * `page` = numéro du paquet ; renvoie { changes, next } (next = null quand c'est fini).
+ */
+let snapshot = null; // photo prise au premier paquet : une modification faite entre deux paquets ne décale rien
+export async function syncSnapshotPage(since = 0, page = 0, budget = 6e6) {
+  if (page === 0 || !snapshot || snapshot.since !== since) {
+    const all = await syncSnapshot(since);
+    const pages = [[]]; let size = 0;
+    for (const s of [...SYNC_STORES, 'media', 'tombstones']) for (const r of all[s] || []) {
+      const n = JSON.stringify(r).length;
+      if (size && size + n > budget) { pages.push([]); size = 0; }
+      pages[pages.length - 1].push([s, r]); size += n;
+    }
+    snapshot = { since, pages };
+  }
+  const { pages } = snapshot;
+  const changes = {};
+  for (const s of [...SYNC_STORES, 'media', 'tombstones']) changes[s] = [];
+  for (const [s, r] of pages[page] || []) changes[s].push(r);
+  const next = page + 1 < pages.length ? page + 1 : null;
+  const total = pages.length;
+  if (next == null) snapshot = null;
+  return { changes, next, pages: total };
 }

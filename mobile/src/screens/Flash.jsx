@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Icon from '../../../src/components/Icon.jsx';
-import { getCards, putCard, refreshViews } from '../../../src/lib/db.js';
+import { getCard, getCards, putCard, refreshViews } from '../../../src/lib/db.js';
 import { schedule, previewLabel, markActivity } from '../../../src/lib/srs.js';
 import { emitStudy } from '../../../src/lib/studyEvents.js';
 import { Page, useNav } from '../nav.jsx';
 import { Bar } from '../ui.jsx';
+import { CardSheet } from '../cardedit.jsx';
 import { syncSoon } from '../sync.js';
 
 const GRADES = [
@@ -22,6 +23,8 @@ export default function Flash({ cardIds = [] }) {
   const [flipped, setFlipped] = useState(false);
   const [fly, setFly] = useState('');
   const [tally, setTally] = useState([0, 0, 0, 0]);
+  const [last, setLast] = useState(null);     // dernière note, pour pouvoir l'annuler
+  const [editing, setEditing] = useState(false);
   const cardRef = useRef(null);
   const drag = useRef(null);
 
@@ -32,6 +35,10 @@ export default function Flash({ cardIds = [] }) {
     });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Quitter en cours de route : les compteurs de l'accueil doivent suivre
+  const graded = useRef(false);
+  useEffect(() => () => { if (graded.current) { refreshViews(); syncSoon(1500); } }, []);
+
   const card = deck?.[i];
   const done = deck && i >= deck.length;
   useEffect(() => { if (done && deck.length) { refreshViews(); syncSoon(1500); } }, [done]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -39,7 +46,10 @@ export default function Flash({ cardIds = [] }) {
   const grade = (g, dir) => {
     if (!card || fly) return;
     const updated = { ...card, srs: schedule(card.srs || undefined, g) };
-    putCard(updated, { silent: true });
+    graded.current = true;
+    // Seule la note change : le texte a pu être modifié entre-temps par une synchronisation
+    getCard(card.id).then((fresh) => putCard({ ...(fresh || card), srs: updated.srs }, { silent: true })).catch(() => {});
+    setLast({ i, card, g });
     markActivity();
     emitStudy('card', { grade: g, cardId: card.id, courseId: card.courseId });
     syncSoon(15000);
@@ -50,6 +60,20 @@ export default function Flash({ cardIds = [] }) {
     navigator.vibrate?.(8);
     setTimeout(() => { setFly(''); setFlipped(false); setI((x) => x + 1); }, 380);
   };
+
+  const undo = () => {
+    if (!last || fly) return;
+    getCard(last.card.id).then((fresh) => putCard({ ...(fresh || last.card), srs: last.card.srs, updatedAt: Date.now() }, { silent: true })).catch(() => {});
+    setTally((t) => t.map((x, k) => (k === last.g ? x - 1 : x)));
+    if (last.g === 0) setDeck((d) => d.slice(0, -1)); // retire la carte remise en fin de paquet
+    setI(last.i); setFlipped(true); setLast(null);
+  };
+  // Carte modifiée, mise de côté ou supprimée pendant la révision
+  const onSaved = (c) => {
+    if (c.suspended) { dropCard(c.id); return; }
+    setDeck((d) => d.map((x) => (x.id === c.id ? { ...x, front: c.front, back: c.back } : x)));
+  };
+  const dropCard = (cid) => { setLast(null); setFlipped(false); setDeck((d) => d.filter((x, k) => k < i || x.id !== cid)); };
 
   // Glisser la carte (seulement une fois retournée)
   const onDown = (e) => { if (!flipped || fly) return; drag.current = { x0: e.clientX, y0: e.clientY, dx: 0, moved: false }; cardRef.current.style.transition = 'none'; };
@@ -78,7 +102,7 @@ export default function Flash({ cardIds = [] }) {
   const remaining = useMemo(() => (deck ? deck.length - i : 0), [deck, i]);
 
   if (!deck) return <Page title="Flashcards" large={false} noTabs />;
-  if (!deck.length) return <Page title="Flashcards" large={false} noTabs><div className="empty"><div className="em">🃏</div>Aucune carte à revoir.</div></Page>;
+  if (!deck.length && !graded.current) return <Page title="Flashcards" large={false} noTabs><div className="empty"><div className="em">🃏</div>Aucune carte à revoir.</div></Page>;
 
   if (done) {
     const seen = tally.reduce((a, b) => a + b, 0);
@@ -89,6 +113,7 @@ export default function Flash({ cardIds = [] }) {
           <h2 style={{ margin: '10px 0 4px' }}>Session terminée</h2>
           <p className="hint">{seen} réponse{seen > 1 ? 's' : ''} · {tally[2] + tally[3]} bien ou facile · {tally[0]} à revoir</p>
           <div className="btn-row" style={{ flexDirection: 'column', marginTop: 20 }}>
+            {last && <button className="mbtn plain" onClick={undo}><Icon name="rotate" size={17} /> Annuler la dernière note</button>}
             <button className="mbtn" onClick={nav.pop}>Terminer</button>
           </div>
         </div>
@@ -97,7 +122,11 @@ export default function Flash({ cardIds = [] }) {
   }
 
   return (
-    <Page title={`${Math.min(i + 1, total)} / ${total}`} large={false} noTabs>
+    <Page title={`${Math.min(i + 1, total)} / ${total}`} large={false} noTabs
+      right={<>
+        <button className="nav-btn" disabled={!last} onClick={undo} aria-label="Annuler la dernière note"><Icon name="rotate" size={20} /></button>
+        <button className="nav-btn" onClick={() => setEditing(true)} aria-label="Modifier la carte"><Icon name="pen" size={20} /></button>
+      </>}>
       <div className="fc-top"><Bar value={i / total} /><span className="pill">{remaining} restante{remaining > 1 ? 's' : ''}</span></div>
       <div className="fc-stage">
         {remaining > 1 && <div className="fc-behind" />}
@@ -129,6 +158,7 @@ export default function Flash({ cardIds = [] }) {
       ) : (
         <button className="mbtn soft" onClick={() => setFlipped(true)}><Icon name="rotate" size={18} /> Voir la réponse</button>
       )}
+      <CardSheet card={card} open={editing} onClose={() => setEditing(false)} onSaved={onSaved} onRemoved={dropCard} />
     </Page>
   );
 }
